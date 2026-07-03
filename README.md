@@ -1,0 +1,22 @@
+# AI-SOC Version 1.0
+
+AI-SOC is a lightweight, local automation framework designed to bridge the gap between **Wazuh SIEM** alerts and **Large Language Models (Ollama)**. It provides SOC analysts with instant, AI-generated technical assessments of security incidents.
+
+## 🚀 Features
+- **Automated Analysis**: Batch processes Wazuh alerts using local AI.
+- **Priority-First**: Automatically sorts and analyzes the most severe threats first.
+- **IOC & MITRE Extraction**: Automatically identifies IPs, hashes, and ATT&CK techniques.
+- **Professional Reporting**: Generates clean Markdown reports and JSON data logs.
+- **Local & Private**: No data leaves your infrastructure; uses local Ollama instances.
+
+## 🛠️ Requirements
+- **Python**: 3.11+
+- **Wazuh**: 4.x (Manager access via SSH)
+- **Ollama**: Local instance with `llama3.2:3b` (or preferred model)
+- **OS**: Tested on Ubuntu 24.04 LTS (Wazuh) and Windows 11 (App Host)
+
+## 📦 Installation
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/bharathxsec/AI-SOC.git
+   cd AI-SOC
