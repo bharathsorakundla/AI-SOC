@@ -1,0 +1,105 @@
+{
+  "_index": "wazuh-alerts-4.x-2026.07.05",
+  "_id": "RbL3MJ8BrL-Z_Y1BSN1H",
+  "_version": 1,
+  "_score": null,
+  "_source": {
+    "input": {
+      "type": "log"
+    },
+    "agent": {
+      "ip": "192.168.56.1",
+      "name": "BHARATHXSEC",
+      "id": "002"
+    },
+    "manager": {
+      "name": "soc-server"
+    },
+    "data": {
+      "win": {
+        "eventdata": {
+          "originalFileName": "sdbinst.exe",
+          "image": "C:\\\\Windows\\\\System32\\\\sdbinst.exe",
+          "product": "Microsoft® Windows® Operating System",
+          "parentProcessGuid": "{00000000-0000-0000-0000-000000000000}",
+          "description": "Application Compatibility Database Installer",
+          "logonGuid": "{2911f338-000b-6a3d-e703-000000000000}",
+          "processGuid": "{2911f338-f9a2-6a49-e201-020000002900}",
+          "logonId": "0x3e7",
+          "parentProcessId": "9172",
+          "processId": "24180",
+          "currentDirectory": "C:\\\\WINDOWS\\\\system32\\\\",
+          "utcTime": "2026-07-05 06:28:50.030",
+          "hashes": "SHA256=421626F74F11EB323AF424D56A7BB27A93D7AFE7CB7043B747EB6BF580E409E6",
+          "company": "Microsoft Corporation",
+          "commandLine": "C:\\\\WINDOWS\\\\System32\\\\sdbinst.exe -m -bg",
+          "integrityLevel": "System",
+          "fileVersion": "10.0.26100.8737 (WinBuild.160101.0800)",
+          "user": "NT AUTHORITY\\\\SYSTEM",
+          "terminalSessionId": "0"
+        },
+        "system": {
+          "eventID": "1",
+          "keywords": "0x8000000000000000",
+          "providerGuid": "{5770385f-c22a-43e0-bf4c-06f5698ffbd9}",
+          "level": "4",
+          "channel": "Microsoft-Windows-Sysmon/Operational",
+          "opcode": "0",
+          "message": "\"Process Create:\r\nRuleName: -\r\nUtcTime: 2026-07-05 06:28:50.030\r\nProcessGuid: {2911f338-f9a2-6a49-e201-020000002900}\r\nProcessId: 24180\r\nImage: C:\\Windows\\System32\\sdbinst.exe\r\nFileVersion: 10.0.26100.8737 (WinBuild.160101.0800)\r\nDescription: Application Compatibility Database Installer\r\nProduct: Microsoft® Windows® Operating System\r\nCompany: Microsoft Corporation\r\nOriginalFileName: sdbinst.exe\r\nCommandLine: C:\\WINDOWS\\System32\\sdbinst.exe -m -bg\r\nCurrentDirectory: C:\\WINDOWS\\system32\\\r\nUser: NT AUTHORITY\\SYSTEM\r\nLogonGuid: {2911f338-000b-6a3d-e703-000000000000}\r\nLogonId: 0x3E7\r\nTerminalSessionId: 0\r\nIntegrityLevel: System\r\nHashes: SHA256=421626F74F11EB323AF424D56A7BB27A93D7AFE7CB7043B747EB6BF580E409E6\r\nParentProcessGuid: {00000000-0000-0000-0000-000000000000}\r\nParentProcessId: 9172\r\nParentImage: -\r\nParentCommandLine: -\r\nParentUser: -\"",
+          "version": "5",
+          "systemTime": "2026-07-05T06:28:50.0376602Z",
+          "eventRecordID": "871018",
+          "threadID": "6380",
+          "computer": "BHARATHXSEC",
+          "task": "1",
+          "processID": "5376",
+          "severityValue": "INFORMATION",
+          "providerName": "Microsoft-Windows-Sysmon"
+        }
+      }
+    },
+    "rule": {
+      "firedtimes": 1,
+      "mail": true,
+      "level": 12,
+      "description": "Application Compatibility Database launched",
+      "groups": [
+        "sysmon",
+        "sysmon_eid1_detections",
+        "windows"
+      ],
+      "mitre": {
+        "technique": [
+          "Application Shimming"
+        ],
+        "id": [
+          "T1546.011"
+        ],
+        "tactic": [
+          "Privilege Escalation",
+          "Persistence"
+        ]
+      },
+      "id": "92058"
+    },
+    "location": "EventChannel",
+    "decoder": {
+      "name": "windows_eventchannel"
+    },
+    "id": "1783232930.2299976",
+    "timestamp": "2026-07-05T06:28:50.386+0000"
+  },
+  "fields": {
+    "timestamp": [
+      "2026-07-05T06:28:50.386Z"
+    ]
+  },
+  "highlight": {
+    "manager.name": [
+      "@opensearch-dashboards-highlighted-field@soc-server@/opensearch-dashboards-highlighted-field@"
+    ]
+  },
+  "sort": [
+    1783232930386
+  ]
+}

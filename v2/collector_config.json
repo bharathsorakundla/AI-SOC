@@ -1,0 +1,11 @@
+{
+    "alerts_file": "/var/ossec/logs/alerts/alerts.json",
+    "bookmark_file": "collector_bookmark.json",
+    "status_file": "collector_status.json",
+    "dlq_dir": "dlq",
+    "api_endpoint": "http://127.0.0.1:8000/api/v1/alerts/process",
+    "batch_size": 50,
+    "flush_interval": 3.0,
+    "min_alert_level": 3,
+    "max_retries": 5
+}
