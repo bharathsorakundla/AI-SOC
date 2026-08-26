@@ -1,71 +1,15 @@
-import streamlit as st
-import pandas as pd
-import re
-from datetime import datetime
 import time
+import re
+import pandas as pd
+import streamlit as st
 
-PAGE_START = time.perf_counter()
-# Absolute imports
 from config import PAGE_CONFIG, apply_enterprise_theme
 from auth import check_auth, render_user_profile
 from api import SOCAPI
-from utils import (
-    severity_chip, 
-    render_empty_state,
-    render_mitre_widget
-)
+from utils import severity_chip, render_empty_state, render_mitre_widget
 
-# =============================================================================
-# SCHEMA COMPATIBILITY & NORMALIZATION
-# =============================================================================
+START = time.perf_counter()
 
-def normalize_telemetry(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Standardizes diverse backend JSON structures into a unified SIEM model.
-    Handles aliases for Agents, Severity, Timestamps, and Descriptions.
-    """
-    if df.empty:
-        return df
-
-    # Map backend variance to internal standard
-    mappings = {
-        "agent_name": ["agent_name", "agent", "hostname", "computer_name", "endpoint", "agent.name"],
-        "severity": ["severity", "level", "rule.level", "rule_level"],
-        "created_at": ["created_at", "timestamp", "time", "event_time", "@timestamp"],
-        "description": ["description", "rule.description", "msg", "message", "full_log"],
-        "rule_id": ["rule_id", "rule.id", "rule_id_code"],
-        "wazuh_id": ["wazuh_id", "id", "_id", "alert_id"],
-        "incident_id": ["incident_id", "case_id", "inc_id"]
-    }
-
-    normalized_df = df.copy()
-
-    for target, sources in mappings.items():
-        # Find the first matching field from the backend
-        existing_source = next((s for s in sources if s in normalized_df.columns), None)
-        
-        if existing_source:
-            normalized_df[target] = normalized_df[existing_source]
-        else:
-            # Default values to prevent logic breaks
-            if target == "severity": normalized_df[target] = 0
-            elif target == "created_at": normalized_df[target] = datetime.now()
-            elif target == "description": normalized_df[target] = "No description available"
-            else: normalized_df[target] = "Unknown Endpoint"
-
-    # Enforce data types
-    try:
-        normalized_df['created_at'] = pd.to_datetime(normalized_df['created_at'])
-    except:
-        normalized_df['created_at'] = datetime.now()
-        
-    normalized_df['severity'] = pd.to_numeric(normalized_df['severity'], errors='coerce').fillna(0).astype(int)
-    
-    return normalized_df
-
-# =============================================================================
-# PAGE CONFIGURATION & STATE
-# =============================================================================
 st.set_page_config(**PAGE_CONFIG)
 apply_enterprise_theme()
 check_auth()
@@ -74,221 +18,594 @@ render_user_profile()
 
 api = SOCAPI()
 
-# State for Pagination and AI caching
-if "page_number" not in st.session_state:
-    st.session_state.page_number = 0
-if "ai_analysis_cache" not in st.session_state:
-    st.session_state.ai_analysis_cache = {}
+st.markdown("""
+<style>
+.block-container{padding-top:.6rem!important;padding-bottom:.3rem!important;max-width:100%!important}
+div[data-testid="stVerticalBlock"]{gap:.2rem!important}
+div[data-testid="column"]{padding:0!important}
+div[data-testid="stExpander"]{margin:.1rem 0!important}
+h1{margin:0 0 .2rem!important}
+h2,h3{margin:.15rem 0!important}
+hr{margin:.25rem 0!important}
+.alert-header{color:#64748b;font-size:.72rem;font-weight:700}
+.alert-time{font-size:.82rem;font-family:JetBrains Mono,monospace;white-space:nowrap}
+.alert-agent{font-size:.82rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alert-divider{margin:.15rem 0!important;border-color:#1e293b!important}
+.page-info{text-align:center;color:#94a3b8;padding:7px;font-size:.8rem}
+</style>
+""", unsafe_allow_html=True)
 
-# =============================================================================
-# SIEM FILTER LOGIC
-# =============================================================================
+st.session_state.setdefault("page_number", 0)
+st.session_state.setdefault("ai_analysis_cache", {})
 
-def apply_siem_filters(df: pd.DataFrame):
+
+# ============================================================
+# SAFE VALUE HELPERS
+# ============================================================
+
+def safe(value, default=""):
+    if value is None:
+        return default
+
+    if isinstance(value, (list, tuple, set)):
+        return value
+
+    if hasattr(value, "size") and value.size == 0:
+        return default
+
+    try:
+        result = pd.isna(value)
+        if isinstance(result, bool):
+            return default if result else value
+
+        if hasattr(result, "all"):
+            try:
+                return default if bool(result.all()) else value
+            except (TypeError, ValueError):
+                return value
+
+    except (TypeError, ValueError):
+        return value
+
+    return value
+
+
+def text_value(value, default=""):
+    value = safe(value, default)
+
+    if value is None:
+        return default
+
+    if isinstance(value, (list, tuple, set)):
+        return ", ".join(str(x) for x in value)
+
+    return str(value)
+
+
+def list_value(value):
+    value = safe(value, [])
+
+    if value is None:
+        return []
+
+    if hasattr(value, "tolist"):
+        try:
+            value = value.tolist()
+        except Exception:
+            pass
+
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+
+    if isinstance(value, (list, tuple, set)):
+        return [
+            str(x) for x in value
+            if x is not None and str(x).strip()
+        ]
+
+    return []
+
+
+# ============================================================
+# ALERT NORMALIZATION
+# ============================================================
+
+def normalize_alerts(data):
+    if not isinstance(data, list) or not data:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(data)
+
+    mapping = {
+        "agent_name": ["agent_name", "agent", "hostname", "endpoint"],
+        "severity": ["severity", "level", "rule_level"],
+        "created_at": ["created_at", "timestamp", "time", "event_time"],
+        "description": ["description", "message", "msg", "full_log"],
+        "rule_id": ["rule_id", "rule.id"],
+        "wazuh_id": ["wazuh_id", "alert_id", "id"],
+        "incident_id": ["incident_id", "incident_sid"],
+        "mitre_ids": ["mitre_ids"],
+        "mitre_techniques": ["mitre_techniques"],
+        "mitre_tactics": ["mitre_tactics"]
+    }
+
+    for target, sources in mapping.items():
+        if target not in df.columns:
+            for source in sources:
+                if source in df.columns:
+                    df[target] = df[source]
+                    break
+
+    for column in mapping:
+        if column not in df.columns:
+            df[column] = pd.NA
+
+    df["created_at"] = pd.to_datetime(
+        df["created_at"],
+        errors="coerce"
+    )
+
+    df["severity"] = pd.to_numeric(
+        df["severity"],
+        errors="coerce"
+    ).astype("Int64")
+
+    return df
+
+
+# ============================================================
+# FILTERS
+# ============================================================
+
+def apply_filters(df):
     with st.sidebar:
         st.divider()
         st.header("🔍 SIEM Filters")
-        
-        search_query = st.text_input("Search Logs", placeholder="IP, User, or Description...")
-        
-        severity_range = st.select_slider(
+
+        search = st.text_input(
+            "Search Logs",
+            placeholder="IP, User, Description..."
+        )
+
+        minimum = st.select_slider(
             "Min Severity",
-            options=[0, 3, 5, 7, 10, 12, 13, 15],
+            options=[0, 3, 4, 5, 7, 8, 10, 12, 13, 15],
             value=0
         )
-        
+
         agents = ["All Agents"]
-        if not df.empty and "agent_name" in df.columns:
-            unique_agents = [str(a) for a in df['agent_name'].unique().tolist() if a]
-            agents.extend(sorted(unique_agents))
-            
-        selected_agent = st.selectbox("Endpoint Filter", options=agents)
 
-    filtered_df = df.copy()
-    if not filtered_df.empty:
-        filtered_df = filtered_df[filtered_df['severity'] >= severity_range]
-        if selected_agent != "All Agents":
-            filtered_df = filtered_df[filtered_df['agent_name'].astype(str) == selected_agent]
-        if search_query:
-            mask = (
-                filtered_df["description"].astype(str).str.contains(
-                    search_query,
-                    case=False,
-                    na=False
-                )
-            ).any(axis=1)
-            filtered_df = filtered_df[mask]
-    return filtered_df
+        if not df.empty:
+            agents += sorted({
+                str(x)
+                for x in df["agent_name"]
+                if pd.notna(x) and str(x).strip()
+            })
 
-# =============================================================================
-# UI COMPONENT: INVESTIGATION BLADE
-# =============================================================================
+        selected_agent = st.selectbox(
+            "Endpoint Filter",
+            agents
+        )
 
-def render_investigation_blade(alert: pd.Series, index: int):
-    t_ai, t_intel, t_mitre, t_raw = st.tabs([
-        "🧠 AI FORENSICS", "🌐 THREAT INTEL", "🎯 MITRE ATT&CK", "🛠️ RAW DATA"
-    ])
-    
-    alert_id = str(alert.get('wazuh_id', index))
-    incident_id = str(
-        alert.get("incident_sid")
-        or alert.get("incident_id")
-        or "N/A"
+        page_size = st.selectbox(
+            "Rows per page",
+            [25, 50, 100, 250],
+            index=2
+        )
+
+    if df.empty:
+        return df, page_size
+
+    result = df[
+        df["severity"].fillna(-1) >= minimum
+    ].copy()
+
+    if selected_agent != "All Agents":
+        result = result[
+            result["agent_name"].astype(str) == selected_agent
+        ]
+
+    if search:
+        mask = result.astype(str).apply(
+            lambda col: col.str.contains(
+                search,
+                case=False,
+                na=False,
+                regex=False
+            )
+        ).any(axis=1)
+
+        result = result[mask]
+
+    return result, page_size
+
+
+# ============================================================
+# AI FORENSICS
+# ============================================================
+
+def render_ai(alert, index):
+    alert_id = (
+        text_value(alert.get("wazuh_id"))
+        or text_value(alert.get("id"))
+        or f"row-{index}"
     )
 
-    with t_ai:
-        if alert_id in st.session_state.ai_analysis_cache:
-            st.markdown(st.session_state.ai_analysis_cache[alert_id])
+    incident_id = (
+        text_value(alert.get("incident_sid"))
+        or text_value(alert.get("incident_id"))
+    )
+
+    cached = st.session_state.ai_analysis_cache.get(alert_id)
+
+    if cached:
+        st.markdown(cached)
+        return
+
+    if not incident_id:
+        st.warning("No incident ID is associated with this alert.")
+        return
+
+    if not st.button(
+        "🤖 GENERATE TECHNICAL ASSESSMENT",
+        key=f"ai_{alert_id}_{index}",
+        width="stretch"
+    ):
+        return
+
+    description = text_value(alert.get("description"))
+    severity = text_value(alert.get("severity"))
+    agent = text_value(alert.get("agent_name"))
+    rule_id = text_value(alert.get("rule_id"))
+
+    question = (
+        "Analyze this real SOC alert using only the available "
+        "telemetry. Do not invent evidence.\n\n"
+        f"Description: {description}\n"
+        f"Severity: {severity}\n"
+        f"Agent: {agent}\n"
+        f"Rule ID: {rule_id}\n\n"
+        "Provide:\n"
+        "1. Investigation Result\n"
+        "2. Evidence\n"
+        "3. Analyst Recommendation\n"
+        "4. Recommended Next Investigation"
+    )
+
+    with st.status(
+        "Analyzing forensic evidence...",
+        expanded=True
+    ) as status:
+        st.write("Querying incident context...")
+
+        response = api.chat_with_ai(
+            incident_id=incident_id,
+            question=question,
+            history=[]
+        )
+
+        if response and not response.startswith("Error:"):
+            st.session_state.ai_analysis_cache[alert_id] = response
+            status.update(
+                label="Analysis Complete",
+                state="complete"
+            )
+            st.rerun()
         else:
-            if st.button("🤖 GENERATE TECHNICAL ASSESSMENT", key=f"ai_btn_{alert_id}_{index}", width="stretch"):
-                with st.status("Analyzing forensic evidence...", expanded=True) as status:
-                    st.write("Querying SQLite for incident context...")
-                    question = f"Analyze this alert technical evidence and provide root cause: {alert.get('description')}"
-                    
-                    # Call POST /api/v1/analysis/chat
-                    response = api.chat_with_ai(incident_id=incident_id, question=question, history=[])
-                    
-                    if response:
-                        st.session_state.ai_analysis_cache[alert_id] = response
-                        status.update(label="Analysis Complete", state="complete")
-                        st.rerun()
-                    else:
-                        status.update(label="Ollama Offline", state="error")
-                        st.error("The AI core did not respond. Verify Ollama is running.")
+            status.update(
+                label="AI Core unavailable",
+                state="error"
+            )
+            st.error(
+                response or "The AI core did not return a response."
+            )
+
+
+# ============================================================
+# THREAT INTELLIGENCE
+# ============================================================
+
+def render_intel(alert):
+    try:
+        iocs = api.get_ioc()
+
+        if not isinstance(iocs, list):
+            iocs = []
+
+        ips = re.findall(
+            r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
+            str(alert.to_dict())
+        )
+
+        matches = [
+            item for item in iocs
+            if isinstance(item, dict)
+            and item.get("ip") in ips
+        ]
+
+        if not matches:
+            st.info(
+                "No intelligence enrichment available for this event."
+            )
+            return
+
+        for item in matches:
+            ip = text_value(item.get("ip"))
+
+            st.markdown(f"#### Indicator: `{ip}`")
+
+            c1, c2, c3 = st.columns(3)
+
+            with c1:
+                st.metric(
+                    "Risk Level",
+                    text_value(item.get("risk_level")) or "N/A"
+                )
+
+            with c2:
+                vt = item.get("vt_data")
+                vt = vt if isinstance(vt, dict) else {}
+
+                st.metric(
+                    "VT Detections",
+                    text_value(vt.get("malicious")) or "N/A"
+                )
+
+            with c3:
+                abuse = item.get("abuse_data")
+                abuse = abuse if isinstance(abuse, dict) else {}
+
+                score = text_value(
+                    abuse.get("confidence_score")
+                )
+
+                st.metric(
+                    "Abuse Score",
+                    f"{score}%" if score else "N/A"
+                )
+
+    except Exception as exc:
+        st.error(
+            f"Threat intelligence lookup failed: {exc}"
+        )
+
+
+# ============================================================
+# MITRE ATT&CK
+# ============================================================
+
+def render_mitre(alert):
+    mitre_ids = list_value(
+        alert.get("mitre_ids")
+    )
+
+    if mitre_ids:
+        render_mitre_widget(mitre_ids)
+    else:
+        st.warning(
+            "No TTPs mapped to this detection rule."
+        )
+
+
+# ============================================================
+# INVESTIGATION
+# ============================================================
+
+def render_investigation(alert, index):
+    t_ai, t_intel, t_mitre, t_raw = st.tabs([
+        "🧠 AI FORENSICS",
+        "🌐 THREAT INTEL",
+        "🎯 MITRE ATT&CK",
+        "🛠️ RAW DATA"
+    ])
+
+    with t_ai:
+        render_ai(alert, index)
 
     with t_intel:
-        with st.spinner("Correlating with Intel Cache..."):
-            all_iocs = api.get_ioc()
-            # Simple IP discovery in the log
-            found_ips = re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", str(alert.to_dict()))
-            matches = [i for i in all_iocs if i.get('ip') in found_ips]
-
-        if matches:
-            for ioc in matches:
-                st.markdown(f"#### Indicator: `{ioc['ip']}`")
-                c1, c2, c3 = st.columns(3)
-                c1.metric("Risk Level", ioc.get('risk_level', 'Unknown'))
-                c2.metric("VT Detections", ioc.get('vt_data', {}).get('malicious', 0))
-                c3.metric("Abuse Score", f"{ioc.get('abuse_data', {}).get('confidence_score', 0)}%")
-        else:
-            st.info("No intelligence enrichment available for this event.")
+        render_intel(alert)
 
     with t_mitre:
-        mitre_ids = alert.get("mitre_ids")
-        if isinstance(mitre_ids, list) and mitre_ids:
-            render_mitre_widget(mitre_ids)
-        else:
-            st.warning("No TTPs mapped to this detection rule.")
+        render_mitre(alert)
 
     with t_raw:
         st.json(alert.to_dict())
 
-# =============================================================================
-# MAIN SIEM INTERFACE
-# =============================================================================
+
+# ============================================================
+# ALERT ROW
+# ============================================================
+
+def render_alert_row(row, index):
+    c1, c2, c3, c4 = st.columns(
+        [1.5, 1.5, 1.5, 5],
+        gap="small"
+    )
+
+    timestamp = row.get("created_at")
+
+    if pd.notna(timestamp):
+        try:
+            timestamp = timestamp.strftime(
+                "%d-%b-%Y %H:%M:%S"
+            )
+        except Exception:
+            timestamp = str(timestamp)
+    else:
+        timestamp = "N/A"
+
+    agent = text_value(
+        row.get("agent_name")
+    ) or "N/A"
+
+    description = text_value(
+        row.get("description")
+    ) or "N/A"
+
+    with c1:
+        st.markdown(
+            f'<div class="alert-time">{timestamp}</div>',
+            unsafe_allow_html=True
+        )
+
+    with c2:
+        st.markdown(
+            f'<div class="alert-agent">{agent}</div>',
+            unsafe_allow_html=True
+        )
+
+    with c3:
+        severity = safe(row.get("severity"))
+
+        try:
+            if severity != "":
+                severity_chip(int(severity))
+            else:
+                st.write("N/A")
+        except (TypeError, ValueError):
+            st.write("N/A")
+
+    with c4:
+        with st.expander(description, expanded=False):
+            render_investigation(row, index)
+
+    st.markdown(
+        '<hr class="alert-divider">',
+        unsafe_allow_html=True
+    )
+
+
+# ============================================================
+# MAIN
+# ============================================================
 
 def main():
-    # 1. Header
-    col_h1, col_h2 = st.columns([4, 1])
-    with col_h1:
-        st.markdown('<p style="color: #3b82f6; font-weight: 600; margin-bottom: 0;">SIEM / REAL-TIME MONITORING</p>', unsafe_allow_html=True)
-        st.title("SIEM Live Alerts")
-    
-    # 2. Data Acquisition
-    with st.spinner("Streaming Telemetry from API..."):
-        raw_data = api.get_alerts(limit=1000)
-        
-    
-    df_raw = pd.DataFrame(raw_data) if raw_data else pd.DataFrame()
-    df_norm = normalize_telemetry(df_raw)
-    
-    # 3. Apply Filtering
-    df_filtered = apply_siem_filters(df_norm)
+    st.markdown(
+        """
+        <p style="color:#3b82f6;font-weight:600;margin:0;">
+            SIEM / REAL-TIME MONITORING
+        </p>
+        """,
+        unsafe_allow_html=True
+    )
 
-    # 4. Export logic
-    with col_h2:
-        st.write("##")
-        if not df_filtered.empty:
-            csv = df_filtered.to_csv(index=False).encode('utf-8')
-            st.download_button("📦 EXPORT CSV", data=csv, file_name="alerts_export.csv", mime="text/csv", width="stretch")
+    st.title("SIEM Live Alerts")
 
-    # 5. Empty State
-    if df_filtered.empty:
+    raw_alerts = api.get_alerts(limit=1000)
+    df = normalize_alerts(raw_alerts)
+    filtered, page_size = apply_filters(df)
+
+    if filtered.empty:
         render_empty_state(
             "Event Stream is Silent",
-            "Awaiting telemetry from Wazuh or active filters are too restrictive."
+            "No telemetry records are available from the backend for the current filters."
         )
         return
 
-    #6. Pagination Logic
-    page_size = st.sidebar.selectbox(
-        "Rows per page",
-        [25, 50, 100, 250],
-        index=2,
-        key="page_size"
+    csv = filtered.to_csv(
+        index=False
+    ).encode("utf-8")
+
+    st.download_button(
+        "📦 EXPORT CSV",
+        data=csv,
+        file_name="alerts_export.csv",
+        mime="text/csv",
+        width="stretch",
+        key="live_alerts_csv_export"
     )
-    if "previous_page_size" not in st.session_state:
-        st.session_state.previous_page_size = page_size
-    if page_size != st.session_state.previous_page_size:
+
+    if st.session_state.get("previous_page_size") != page_size:
         st.session_state.page_number = 0
         st.session_state.previous_page_size = page_size
 
-
-    limit = page_size
-    
-    total_pages = (
-        len(df_filtered) // limit
-        + (1 if len(df_filtered) % limit else 0)
-
+    total_pages = max(
+        1,
+        (len(filtered) + page_size - 1) // page_size
     )
-    if st.session_state.page_number >= total_pages:
-        st.session_state.page_number = max(total_pages - 1, 0)
 
-    start_idx = st.session_state.page_number * limit
-    end_idx = start_idx + limit
+    st.session_state.page_number = min(
+        st.session_state.page_number,
+        total_pages - 1
+    )
 
-    df_paged = df_filtered.iloc[start_idx:end_idx]
+    start = st.session_state.page_number * page_size
 
-    # 7. Rendering the SIEM Table
-    st.write("##")
-    h_col1, h_col2, h_col3, h_col4 = st.columns([1.5, 1.5, 1.5, 5])
-    h_col1.markdown("<p style='font-size:0.75rem; font-weight:700; color:#64748b;'>TIMESTAMP</p>", unsafe_allow_html=True)
-    h_col2.markdown("<p style='font-size:0.75rem; font-weight:700; color:#64748b;'>AGENT</p>", unsafe_allow_html=True)
-    h_col3.markdown("<p style='font-size:0.75rem; font-weight:700; color:#64748b;'>SEVERITY</p>", unsafe_allow_html=True)
-    h_col4.markdown("<p style='font-size:0.75rem; font-weight:700; color:#64748b;'>DESCRIPTION</p>", unsafe_allow_html=True)
-    st.markdown('<hr style="margin:0.5rem 0; border-color:#334155;">', unsafe_allow_html=True)
+    page_df = filtered.iloc[
+        start:start + page_size
+    ]
 
-    for index, row in df_paged.iterrows():
-        with st.container():
-            c1, c2, c3, c4 = st.columns([1.5, 1.5, 1.5, 5])
-            
-            time_str = (row["created_at"].strftime("%d-%b-%Y %H:%M:%S")if hasattr(row["created_at"], "strftime")else "Unknown")
-            c1.markdown(f"<p style='font-size:0.85rem; font-family:JetBrains Mono;'>{time_str}</p>", unsafe_allow_html=True)
-            c2.markdown(f"<p style='font-size:0.85rem;'><b>{row['agent_name']}</b></p>", unsafe_allow_html=True)
-            with c3: severity_chip(row['severity'])
-            
-            with c4:
-                with st.expander(str(row['description'])):
-                    render_investigation_blade(row, index)
-        
-        st.markdown('<hr style="margin:0.2rem 0; border-color:#1e293b; opacity:0.4;">', unsafe_allow_html=True)
+    h1, h2, h3, h4 = st.columns(
+        [1.5, 1.5, 1.5, 5],
+        gap="small"
+    )
 
-    # 8. Navigation
-    st.write("##")
-    p1, p2, p3 = st.columns([2, 2, 2])
-    with p1:
-        if st.button("⬅️ PREV", width="stretch", disabled=st.session_state.page_number == 0):
-            st.session_state.page_number -= 1
-            st.rerun()
-    with p2:
-        st.markdown(f"<p style='text-align:center; padding-top:10px;'>Page {st.session_state.page_number + 1} of {total_pages}</p>", unsafe_allow_html=True)
-    with p3:
-        if st.button("NEXT ➡️", width="stretch", disabled=st.session_state.page_number >= total_pages - 1):
-            st.session_state.page_number += 1
-            st.rerun()
+    h1.markdown(
+        '<span class="alert-header">TIMESTAMP</span>',
+        unsafe_allow_html=True
+    )
+
+    h2.markdown(
+        '<span class="alert-header">AGENT</span>',
+        unsafe_allow_html=True
+    )
+
+    h3.markdown(
+        '<span class="alert-header">SEVERITY</span>',
+        unsafe_allow_html=True
+    )
+
+    h4.markdown(
+        '<span class="alert-header">DESCRIPTION</span>',
+        unsafe_allow_html=True
+    )
+
+    st.markdown(
+        '<hr class="alert-divider">',
+        unsafe_allow_html=True
+    )
+
+    for index, row in page_df.iterrows():
+        render_alert_row(row, index)
+
+    if total_pages > 1:
+        p1, p2, p3 = st.columns([2, 2, 2])
+
+        with p1:
+            if st.button(
+                "⬅️ PREV",
+                width="stretch",
+                disabled=st.session_state.page_number == 0,
+                key="alerts_prev"
+            ):
+                st.session_state.page_number -= 1
+                st.rerun()
+
+        with p2:
+            st.markdown(
+                f'<div class="page-info">Page '
+                f'{st.session_state.page_number + 1} '
+                f'of {total_pages}</div>',
+                unsafe_allow_html=True
+            )
+
+        with p3:
+            if st.button(
+                "NEXT ➡️",
+                width="stretch",
+                disabled=(
+                    st.session_state.page_number >= total_pages - 1
+                ),
+                key="alerts_next"
+            ):
+                st.session_state.page_number += 1
+                st.rerun()
+
+    st.caption(
+        f"Page render time: "
+        f"{time.perf_counter() - START:.2f} sec"
+    )
+
 
 if __name__ == "__main__":
     main()
-    st.caption(
-    f"Page render time: {time.perf_counter() - PAGE_START:.2f} sec"
-    )

@@ -1,163 +1,538 @@
 import time
-
 import requests
 import streamlit as st
 import logging
 from typing import List, Dict, Any, Optional
 
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SOC-API")
 
+
+# =============================================================================
+# CACHED IOC REQUEST
+# =============================================================================
+
+@st.cache_data(ttl=10, show_spinner=False)
+def _cached_ioc_request(
+    base_url: str,
+    token: Optional[str],
+):
+    """
+    Short-lived cache for IOC data.
+
+    IOC data is read-only from the dashboard perspective and does not need
+    to be requested from FastAPI on every Streamlit rerun.
+
+    Cache lifetime:
+        10 seconds
+    """
+
+    url = f"{base_url}/ioc"
+
+    headers = (
+        {"Authorization": f"Bearer {token}"}
+        if token
+        else {}
+    )
+
+    start = time.perf_counter()
+
+    try:
+        response = requests.get(
+            url,
+            headers=headers,
+            timeout=10,
+        )
+
+        elapsed = time.perf_counter() - start
+
+        logger.info(
+            f"ioc -> {response.status_code} -> {elapsed:.3f}s"
+        )
+
+        if response.status_code == 200:
+
+            try:
+                return response.json()
+
+            except ValueError:
+                logger.error(
+                    "Invalid JSON response from backend for IOC endpoint."
+                )
+                return []
+
+        if response.status_code == 401:
+            logger.warning(
+                "IOC request returned 401 Unauthorized."
+            )
+
+        else:
+            logger.error(
+                f"IOC request failed: "
+                f"{response.status_code} - {response.text}"
+            )
+
+    except requests.RequestException as e:
+
+        logger.error(
+            f"Network error at ioc: {e}"
+        )
+
+    return []
+
+
+# =============================================================================
+# API CLIENT
+# =============================================================================
+
 class SOCAPI:
     """
-    Consolidated Production API Client.
-    Handles all V2 endpoints with resilient error mapping and parameter support.
+    Production API client for the AI-SOC backend.
+
+    All operational data is retrieved from FastAPI/database endpoints.
     """
+
     def __init__(self):
-        self.base_url = "http://127.0.0.1:8001/api/v1"
+
+        self.base_url = (
+            "http://127.0.0.1:8001/api/v1"
+        )
+
         self.timeout = 20
+
+    # -------------------------------------------------------------------------
+    # AUTHORIZATION HEADERS
+    # -------------------------------------------------------------------------
 
     @property
     def headers(self) -> Dict[str, str]:
-        token = st.session_state.get("token")
-        return {"Authorization": f"Bearer {token}"} if token else {}
 
-    def _safe_json(self, res: Optional[requests.Response], default: Any) -> Any:
-        if res and res.status_code == 200:
+        token = st.session_state.get("token")
+
+        return (
+            {"Authorization": f"Bearer {token}"}
+            if token
+            else {}
+        )
+
+    # -------------------------------------------------------------------------
+    # SAFE JSON
+    # -------------------------------------------------------------------------
+
+    def _safe_json(
+        self,
+        res: Optional[requests.Response],
+        default: Any,
+    ) -> Any:
+
+        if (
+            res is not None
+            and res.status_code == 200
+        ):
+
             try:
                 return res.json()
+
             except ValueError:
-                return default
+
+                logger.error(
+                    "Invalid JSON response from backend."
+                )
+
         return default
 
+    # -------------------------------------------------------------------------
+    # GET REQUEST
+    # -------------------------------------------------------------------------
 
-    def _get(self, endpoint: str, params=None, stream=False):
-        url = f"{self.base_url}/{endpoint.lstrip('/')}"
+    def _get(
+        self,
+        endpoint: str,
+        params: Optional[Dict] = None,
+        stream: bool = False,
+    ):
+
+        url = (
+            f"{self.base_url}/"
+            f"{endpoint.lstrip('/')}"
+        )
 
         start = time.perf_counter()
 
         try:
+
             res = requests.get(
                 url,
                 headers=self.headers,
                 params=params,
                 timeout=self.timeout,
-                stream=stream
+                stream=stream,
             )
 
-            elapsed = time.perf_counter() - start
+            elapsed = (
+                time.perf_counter()
+                - start
+            )
 
             logger.info(
-                f"{endpoint} -> {elapsed:.3f}s"
+                f"{endpoint} -> "
+                f"{res.status_code} -> "
+                f"{elapsed:.3f}s"
             )
 
+            # -------------------------------------------------------------
+            # AUTHENTICATION FAILURE
+            # -------------------------------------------------------------
+
             if res.status_code == 401:
-                st.session_state["authenticated"] = False
+
+                st.session_state[
+                    "authenticated"
+                ] = False
+
                 st.rerun()
 
             return res
 
-        except Exception as e:
-            logger.error(e)
-            return None
-    #def _get(self, endpoint: str, params: Optional[Dict] = None, stream: bool = False):
-        #url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        #try:
-            #res = requests.get(url, headers=self.headers, params=params, timeout=self.timeout, stream=stream)
-            #if res.status_code == 401:
-                #st.session_state["authenticated"] = False
-                #st.rerun()
-            #return res
-        #except Exception as e:
-            #logger.error(f"Network error at {endpoint}: {e}")
-            #return None
+        except requests.RequestException as e:
 
-    def get_health(self):
-        res = self._get("health")
-        return self._safe_json(res, {"status": "offline", "database": "unknown"})
-
-    def get_me(self):
-        res = self._get("auth/me")
-        return self._safe_json(res, {})
-
-    def get_alerts(self, limit: int = 100):
-        res = self._get("alerts", params={"limit": limit})
-        return self._safe_json(res, [])
-
-    def get_incidents(self, limit: int = 100):
-        res = self._get("incidents", params={"limit": limit})
-        return self._safe_json(res, [])
-
-    def get_analysis(self):
-        res = self._get("analysis")
-        return self._safe_json(res, [])
-
-    def get_ioc(self):
-        res = self._get("ioc")
-        return self._safe_json(res, [])
-    def get_agents(self):
-        """
-        Fetch live Wazuh agents from the FastAPI backend.
-        """
-        res = self._get("agents")
-        return self._safe_json(res, [])
-
-    def get_iocs(self): 
-        return self.get_ioc()
-    def enrich_ip(self, ip: str):
-        """
-        Trigger IOC enrichment and store the result in SQLite.
-        """
-        try:
-            url = f"{self.base_url}/ioc/enrich"
-
-            response = requests.post(
-                url,
-                headers=self.headers,
-                json={"ip": ip},
-                timeout=30,
+            logger.error(
+                f"Network error at "
+                f"{endpoint}: {e}"
             )
 
-            if response.status_code == 200:
-                return response.json()
-
-            logger.error(f"IOC Enrichment failed: {response.text}")
             return None
 
-        except Exception as e:
-            logger.error(f"IOC Enrichment Error: {e}")
-            return None
+    # -------------------------------------------------------------------------
+    # POST REQUEST
+    # -------------------------------------------------------------------------
 
-    def get_reports(self):
-        res = self._get("reports")
-        return self._safe_json(res, [])
+    def _post(
+        self,
+        endpoint: str,
+        payload: Dict[str, Any],
+        timeout: int = 30,
+    ):
 
-    def download_file(self, report_id: str, fmt: str):
-        url = f"reports/download/{report_id}/{fmt}"
-        res = self._get(url, stream=True)
-        return res.content if res and res.status_code == 200 else None
+        url = (
+            f"{self.base_url}/"
+            f"{endpoint.lstrip('/')}"
+        )
 
-    def download_report(self, report_id: str, fmt: str):
-        return self.download_file(report_id, fmt)
+        start = time.perf_counter()
 
-    def chat_with_ai(self, incident_id: str, question: str, history: List[Dict[str, str]]) -> str:
-        payload = {"incident_id": incident_id, "question": question, "history": history}
         try:
-            url = f"{self.base_url}/analysis/chat"
-            res = requests.post(url, headers=self.headers, json=payload, timeout=90)
-            if res.status_code == 200:
-                return res.json().get("response", "AI response empty.")
-            return f"Error: Backend returned {res.status_code}"
-        except:
-            return "Connection failure with AI Core."
+
+            res = requests.post(
+                url,
+                headers=self.headers,
+                json=payload,
+                timeout=timeout,
+            )
+
+            elapsed = (
+                time.perf_counter()
+                - start
+            )
+
+            logger.info(
+                f"{endpoint} -> "
+                f"{res.status_code} -> "
+                f"{elapsed:.3f}s"
+            )
+
+            # -------------------------------------------------------------
+            # AUTHENTICATION FAILURE
+            # -------------------------------------------------------------
+
+            if res.status_code == 401:
+
+                st.session_state[
+                    "authenticated"
+                ] = False
+
+                st.rerun()
+
+            return res
+
+        except requests.RequestException as e:
+
+            logger.error(
+                f"POST error at "
+                f"{endpoint}: {e}"
+            )
+
+            return None
+
+    # =========================================================================
+    # SYSTEM / AUTH
+    # =========================================================================
+
+    def get_health(self):
+
+        res = self._get(
+            "health"
+        )
+
+        return self._safe_json(
+            res,
+            {},
+        )
+
+    def get_me(self):
+
+        res = self._get(
+            "auth/me"
+        )
+
+        return self._safe_json(
+            res,
+            {},
+        )
+
     def get_metrics(self):
 
-        return {
-            "hostname": "Unknown",
-            "platform": "Unknown",
-            "cpu": 0,
-            "ram": 0,
-            "disk": 0,
-            "boot_time": "",
-            "ip": "0.0.0.0"
-    }
+        res = self._get(
+            "metrics"
+        )
+
+        return self._safe_json(
+            res,
+            {},
+        )
+
+    # =========================================================================
+    # SECURITY ALERTS
+    # =========================================================================
+
+    def get_alerts(
+        self,
+        limit: int = 100,
+    ):
+
+        res = self._get(
+            "alerts",
+            params={
+                "limit": limit
+            },
+        )
+
+        return self._safe_json(
+            res,
+            [],
+        )
+
+    # =========================================================================
+    # INCIDENTS
+    # =========================================================================
+
+    def get_incidents(
+        self,
+        limit: int = 100,
+    ):
+
+        res = self._get(
+            "incidents",
+            params={
+                "limit": limit
+            },
+        )
+
+        return self._safe_json(
+            res,
+            [],
+        )
+
+    # =========================================================================
+    # AI ANALYSIS
+    # =========================================================================
+
+    def get_analysis(self):
+
+        res = self._get(
+            "analysis"
+        )
+
+        return self._safe_json(
+            res,
+            [],
+        )
+
+    # =========================================================================
+    # IOC
+    # =========================================================================
+
+    def get_ioc(self):
+
+        token = st.session_state.get(
+            "token"
+        )
+
+        return _cached_ioc_request(
+            self.base_url,
+            token,
+        )
+
+    def get_iocs(self):
+
+        return self.get_ioc()
+
+    # -------------------------------------------------------------------------
+    # IOC ENRICHMENT
+    # -------------------------------------------------------------------------
+
+    def enrich_ip(
+        self,
+        ip: str,
+    ):
+
+        response = self._post(
+            "ioc/enrich",
+            {
+                "ip": ip
+            },
+            timeout=30,
+        )
+
+        if (
+            response is not None
+            and response.status_code == 200
+        ):
+
+            # IOC data may have changed after enrichment.
+            # Clear the short-lived IOC cache so the next read gets fresh data.
+            _cached_ioc_request.clear()
+
+            return self._safe_json(
+                response,
+                {},
+            )
+
+        if response is not None:
+
+            logger.error(
+                f"IOC enrichment failed: "
+                f"{response.status_code} - "
+                f"{response.text}"
+            )
+
+        return None
+
+    # =========================================================================
+    # AGENTS
+    # =========================================================================
+
+    def get_agents(self):
+
+        res = self._get(
+            "agents"
+        )
+
+        return self._safe_json(
+            res,
+            [],
+        )
+
+    # =========================================================================
+    # REPORTS
+    # =========================================================================
+
+    def get_reports(self):
+
+        res = self._get(
+            "reports"
+        )
+
+        return self._safe_json(
+            res,
+            [],
+        )
+
+    def download_file(
+        self,
+        report_id: str,
+        fmt: str,
+    ):
+
+        url = (
+            f"reports/download/"
+            f"{report_id}/"
+            f"{fmt}"
+        )
+
+        res = self._get(
+            url,
+            stream=True,
+        )
+
+        if (
+            res is not None
+            and res.status_code == 200
+        ):
+
+            return res.content
+
+        return None
+
+    def download_report(
+        self,
+        report_id: str,
+        fmt: str,
+    ):
+
+        return self.download_file(
+            report_id,
+            fmt,
+        )
+
+    # =========================================================================
+    # AI COPILOT
+    # =========================================================================
+
+    def chat_with_ai(
+        self,
+        incident_id: str,
+        question: str,
+        history: List[Dict[str, str]],
+    ) -> str:
+
+        payload = {
+            "incident_id": incident_id,
+            "question": question,
+            "history": history,
+        }
+
+        response = self._post(
+            "analysis/chat",
+            payload,
+            timeout=90,
+        )
+
+        if (
+            response is not None
+            and response.status_code == 200
+        ):
+
+            data = self._safe_json(
+                response,
+                {},
+            )
+
+            return data.get(
+                "response",
+                "",
+            )
+
+        if response is not None:
+
+            logger.error(
+                f"AI request failed: "
+                f"{response.status_code} - "
+                f"{response.text}"
+            )
+
+        return (
+            "Connection failure "
+            "with AI Core."
+        )
