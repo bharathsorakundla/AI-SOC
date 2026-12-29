@@ -1,7 +1,9 @@
-﻿# backend/ai/prompt_builder.py
+# backend/ai/prompt_builder.py
 from typing import List
 from backend.correlation.incident import Incident
 from backend.enrichment.models import IOCEnrichment
+
+
 
 class PromptBuilder:
     """Constructs a high-context, schema-enforced prompt for the LLM."""
@@ -125,4 +127,3 @@ SOC NOTES:
 [Notes]
 """
         return prompt
-

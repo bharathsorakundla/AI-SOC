@@ -1,4 +1,4 @@
-﻿# backend/ai/ai_manager.py
+# backend/ai/ai_manager.py
 import logging
 from typing import List, Optional
 from backend.ai.ollama_client import OllamaClient
@@ -348,16 +348,16 @@ Do not recommend malware removal, containment or reimaging unless the evidence s
 
 Recommend exactly THREE investigations from this list ONLY:
 
-â€¢ Summarize Incident
-â€¢ IOC Analysis
-â€¢ Root Cause
-â€¢ MITRE Mapping
-â€¢ Hunt Similar Alerts
-â€¢ Risk Assessment
-â€¢ Containment Steps
-â€¢ Attack Timeline
-â€¢ Executive Summary
-â€¢ Explain Rule
+• Summarize Incident
+• IOC Analysis
+• Root Cause
+• MITRE Mapping
+• Hunt Similar Alerts
+• Risk Assessment
+• Containment Steps
+• Attack Timeline
+• Executive Summary
+• Explain Rule
 
 For each recommendation provide:
 
@@ -407,4 +407,3 @@ Copilot Response:
             "text": raw_response,
             "analysis": analysis
     }
-

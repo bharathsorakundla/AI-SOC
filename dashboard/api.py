@@ -96,7 +96,7 @@ class SOCAPI:
     def __init__(self):
 
         self.base_url = (
-            "http://127.0.0.1:8001/api/v1"
+            "http://192.168.56.1:8001/api/v1"
         )
 
         self.timeout = 20

@@ -1,4 +1,4 @@
-﻿# backend/api/routes/incidents.py
+# backend/api/routes/incidents.py
 import logging
 import uuid
 from typing import List
@@ -67,4 +67,3 @@ def delete_incident(id: uuid.UUID, db: Session = Depends(get_db)):
         db.rollback()
         logger.error(f"Failed to delete incident {id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Deletion failed")
-

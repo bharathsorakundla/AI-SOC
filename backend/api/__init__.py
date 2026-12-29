@@ -1,4 +1,4 @@
-﻿from backend.api.routes import (
+from backend.api.routes import (
     alerts,
     analysis,
     auth,

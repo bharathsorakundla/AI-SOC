@@ -1,4 +1,4 @@
-﻿# backend/api/db_models.py
+# v2/api/db_models.py
 import uuid
 from datetime import datetime
 from typing import List, Optional
@@ -128,4 +128,3 @@ class Report(Base):
 
     # Relationships
     incident: Mapped["Incident"] = relationship(back_populates="report")
-

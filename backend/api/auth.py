@@ -1,4 +1,4 @@
-﻿# backend/api/auth.py
+# v2/api/auth.py
 import logging
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
@@ -10,7 +10,7 @@ from backend.api.security import SECRET_KEY, ALGORITHM
 from backend.api.session import get_db
 from backend.api.db_models import User
 
-logger = logging.getLogger("backend.api.auth")
+logger = logging.getLogger("v2.api.auth")
 
 # Path must match the login endpoint
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -36,4 +36,3 @@ async def get_current_user(
     if user is None:
         raise credentials_exception
     return user
-

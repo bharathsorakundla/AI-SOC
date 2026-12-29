@@ -1,4 +1,4 @@
-﻿# backend/ai/response_parser.py
+# backend/ai/response_parser.py
 import re
 import logging
 from typing import List, Dict, Any
@@ -98,9 +98,9 @@ class ResponseParser:
         if not text or text == "Not Found":
             return []
 
-        # Logic to split by bullets: -, *, â€¢ or numbers: 1. 2. 
+        # Logic to split by bullets: -, *, • or numbers: 1. 2. 
         # We look for newlines followed by a bullet pattern
-        items = re.split(r'\n\s*(?:[\-\*\â€¢]|\d+\.)\s+', "\n" + text)
+        items = re.split(r'\n\s*(?:[\-\*\•]|\d+\.)\s+', "\n" + text)
         
         # Clean and filter empty entries
         cleaned = [i.strip() for i in items if i.strip()]
@@ -110,4 +110,3 @@ class ResponseParser:
             return [text.strip()]
             
         return cleaned
-

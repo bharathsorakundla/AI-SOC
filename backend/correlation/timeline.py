@@ -1,4 +1,4 @@
-﻿# correlation/timeline.py
+# correlation/timeline.py
 from typing import List
 from backend.models import NormalizedAlert
 from .incident import TimelineEvent

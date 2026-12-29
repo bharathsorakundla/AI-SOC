@@ -1,4 +1,4 @@
-﻿from backend.enrichment.models import (
+from backend.enrichment.models import (
     IOCEnrichment,
     GeoData,
     VirusTotalData,

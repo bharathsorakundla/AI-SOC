@@ -1,4 +1,4 @@
-﻿from dataclasses import asdict
+from dataclasses import asdict
 import logging
 
 from typing import Dict, Any, List
@@ -249,5 +249,4 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     
     finally:
         db.close()
-
 

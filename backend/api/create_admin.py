@@ -1,10 +1,10 @@
-﻿# backend/api/create_admin.py
+# backend/api/create_admin.py
 import sys
 import os
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
-# Absolute imports using the backend package root
+# Absolute imports using the v2 package root
 from backend.api.database import init_db
 from backend.api.session import SessionLocal
 from backend.api.db_models import User
@@ -48,5 +48,3 @@ def seed_admin():
 
 if __name__ == "__main__":
     seed_admin()
-
-

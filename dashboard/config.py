@@ -5,7 +5,7 @@ import streamlit as st
 # ENTERPRISE DESIGN TOKENS
 # =============================================================================
 
-BASE_URL = "http://127.0.0.1:8001/api/v1"
+BASE_URL = "http://192.168.56.1:8001/api/v1"
 
 BG_COLOR = "#0f172a"
 CARD_BG = "rgba(17, 24, 39, 0.8)"

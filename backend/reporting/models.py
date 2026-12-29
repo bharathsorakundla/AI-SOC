@@ -1,4 +1,4 @@
-﻿# backend/reporting/models.py
+# v2/reporting/models.py
 from dataclasses import dataclass
 from typing import List
 from backend.ai.models import AIAnalysisResult
@@ -12,4 +12,3 @@ class ReportContext:
     analysis: AIAnalysisResult
     enrichments: List[IOCEnrichment]
     report_number: str
-

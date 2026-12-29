@@ -1,4 +1,4 @@
-﻿# backend/api/routes/auth.py
+# backend/api/routes/auth.py
 from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -42,4 +42,3 @@ def login_for_access_token(
 @router.get("/me", response_model=schemas.UserRead)
 async def read_users_me(current_user: User = Depends(get_current_user)):
     return current_user
-

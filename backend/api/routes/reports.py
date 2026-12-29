@@ -1,4 +1,4 @@
-﻿import os
+import os
 import logging
 import uuid
 from fastapi import APIRouter, Depends, HTTPException
