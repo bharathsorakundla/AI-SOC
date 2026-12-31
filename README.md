@@ -20,3 +20,18 @@ AI-SOC is a lightweight, local automation framework designed to bridge the gap b
    ```bash
    git clone https://github.com/bharathxsec/AI-SOC.git
    cd AI-SOC
+## Screenshots
+
+| View | Preview |
+| --- | --- |
+| Home — Mission Briefing | ![Home — Mission Briefing](screenshots/01-home-mission-briefing.png) |
+| Command Center Dashboard | ![Command Center Dashboard](screenshots/02-command-center-dashboard.png) |
+| SIEM Live Alerts | ![SIEM Live Alerts](screenshots/03-siem-live-alerts.png) |
+| Incident Manager | ![Incident Manager](screenshots/04-incident-manager.png) |
+| SOC Copilot | ![SOC Copilot](screenshots/05-soc-copilot.png) |
+| Threat Intelligence Portal | ![Threat Intelligence Portal](screenshots/06-threat-intel.png) |
+| MITRE Command Center | ![MITRE Command Center](screenshots/07-mitre-attack.png) |
+| Investigative Reports | ![Investigative Reports](screenshots/08-reports.png) |
+| Monitored Agents | ![Monitored Agents](screenshots/09-agents.png) |
+| AI-SOC Settings | ![AI-SOC Settings](screenshots/10-settings.png) |
+| Native Wazuh Endpoints | ![Native Wazuh Endpoints](screenshots/11-wazuh-endpoints.png) |
