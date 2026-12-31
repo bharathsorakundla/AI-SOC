@@ -1,120 +1,174 @@
+from typing import Any, Optional
+
 import streamlit as st
-from typing import Optional, Any
-from dashboard.config import THEME_ACCENT, THEME_BORDER, SEVERITY_COLORS
+
+from dashboard.config import SEVERITY_COLORS, THEME_ACCENT, THEME_BORDER
+from icons import SVG_ICONS, icon_svg
 
 # =============================================================================
 # REUSABLE SOC CARD COMPONENTS
 # =============================================================================
 
-def metric_card(title: str, value: Any, delta: Optional[str] = None, icon: str = "🛡️", is_critical: bool = False):
-    """
-    Renders a high-fidelity glassmorphic KPI card with optional pulse animation.
-    """
+
+def _resolve_icon(icon: str, size: int = 18, color: str = "#60a5fa") -> str:
+    if isinstance(icon, str) and icon in SVG_ICONS:
+        return icon_svg(icon, size=size, color=color)
+    return f'<span style="font-size:{size}px;color:{color};line-height:1;">{icon}</span>'
+
+
+def metric_card(
+    title: str,
+    value: Any,
+    delta: Optional[str] = None,
+    icon: str = "shield",
+    is_critical: bool = False,
+):
+    """Render a glassmorphic KPI card with optional critical pulse styling."""
     pulse_class = "critical-pulse" if is_critical else ""
-    delta_html = f'<p style="color: #22c55e; font-size: 0.8rem; margin: 0;">{delta}</p>' if delta else ""
-    
-    st.markdown(f"""
-        <div class="soc-card {pulse_class}">
-            <div style="display: flex; justify-content: space-between; align-items: start;">
-                <div>
-                    <p style="color: #94a3b8; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; margin: 0; letter-spacing: 0.05em;">{title}</p>
-                    <h2 style="margin: 0.5rem 0; font-size: 1.8rem; color: #f8fafc; font-weight: 700;">{value}</h2>
-                    {delta_html}
-                </div>
-                <div style="background: rgba(59, 130, 246, 0.1); padding: 10px; border-radius: 8px; font-size: 1.2rem;">
-                    {icon}
-                </div>
-            </div>
-        </div>
-    """, unsafe_allow_html=True)
+    delta_color = "#f87171" if is_critical else "#22c55e"
+    delta_html = (
+        f'<p style="color:{delta_color};font-size:0.8rem;margin:0;font-weight:600;">{delta}</p>'
+        if delta
+        else ""
+    )
+    icon_color = "#f87171" if is_critical else "#60a5fa"
+    icon_html = _resolve_icon(icon, size=20, color=icon_color)
 
-def incident_row_card(incident_id: str, host: str, severity: int, timestamp: str, is_active: bool = False):
-    """
-    Renders a compact card for the Incident Queue sidebar/list.
-    """
-    # Color logic based on severity
-    color = SEVERITY_COLORS["CRITICAL"] if severity >= 13 else SEVERITY_COLORS["HIGH"] if severity >= 10 else THEME_ACCENT
-    bg_style = "background: rgba(59, 130, 246, 0.1);" if is_active else ""
-    
-    st.markdown(f"""
-        <div class="soc-card" style="border-left: 4px solid {color}; padding: 12px; margin-bottom: 8px; {bg_style}">
-            <div style="display: flex; justify-content: space-between;">
-                <span style="font-size: 0.7rem; color: #94a3b8;">{incident_id}</span>
-                <span style="font-size: 0.7rem; color: #64748b;">{timestamp}</span>
-            </div>
-            <h4 style="margin: 5px 0; font-size: 1rem; color: #f8fafc;">{host}</h4>
-            <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="height: 8px; width: 8px; background-color: {color}; border-radius: 50%; display: inline-block;"></span>
-                <span style="font-size: 0.75rem; color: #94a3b8;">SEVERITY {severity}</span>
-            </div>
-        </div>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="soc-card {pulse_class}">'
+        f'<div style="display:flex;justify-content:space-between;align-items:start;">'
+        f'<div>'
+        f'<p style="color:#94a3b8;font-size:0.7rem;font-weight:600;'
+        f'text-transform:uppercase;margin:0;letter-spacing:0.05em;">{title}</p>'
+        f'<h2 style="margin:0.5rem 0;font-size:1.8rem;color:#f8fafc;font-weight:700;">{value}</h2>'
+        f'{delta_html}'
+        f'</div>'
+        f'<div style="background:rgba(59,130,246,0.1);padding:10px;border-radius:8px;'
+        f'display:inline-flex;align-items:center;">{icon_html}</div>'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )
 
-def info_card(title: str, content: str, icon: str = "ℹ️"):
-    """
-    Standard documentation/metadata card for forensic details.
-    """
-    st.markdown(f"""
-        <div class="soc-card">
-            <p style="color: #3b82f6; font-size: 0.7rem; font-weight: 700; margin-bottom: 8px;">{icon} {title.upper()}</p>
-            <p style="font-size: 0.9rem; color: #e2e8f0; line-height: 1.5; margin: 0;">{content}</p>
-        </div>
-    """, unsafe_allow_html=True)
+
+def incident_row_card(
+    incident_id: str,
+    host: str,
+    severity: int,
+    timestamp: str,
+    is_active: bool = False,
+):
+    """Render a compact card for the Incident Queue sidebar/list."""
+    color = (
+        SEVERITY_COLORS["CRITICAL"]
+        if severity >= 13
+        else SEVERITY_COLORS["HIGH"]
+        if severity >= 10
+        else THEME_ACCENT
+    )
+    bg_style = "background:rgba(59,130,246,0.12);" if is_active else ""
+    host_svg = icon_svg("agents", size=15, color=color)
+
+    st.markdown(
+        f'<div class="soc-card" style="border-left:4px solid {color};'
+        f'padding:12px;margin-bottom:8px;{bg_style}">'
+        f'<div style="display:flex;justify-content:space-between;">'
+        f'<span style="font-size:0.7rem;color:#94a3b8;">{incident_id}</span>'
+        f'<span style="font-size:0.7rem;color:#64748b;">{timestamp}</span>'
+        f'</div>'
+        f'<div style="display:flex;align-items:center;gap:6px;margin:5px 0;">'
+        f'{host_svg}'
+        f'<h4 style="margin:0;font-size:1rem;color:#f8fafc;">{host}</h4>'
+        f'</div>'
+        f'<div style="display:flex;align-items:center;gap:8px;">'
+        f'<span style="height:8px;width:8px;background-color:{color};'
+        f'border-radius:50%;display:inline-block;"></span>'
+        f'<span style="font-size:0.75rem;color:#94a3b8;">SEVERITY {severity}</span>'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def info_card(title: str, content: str, icon: str = "reports"):
+    """Render a standard documentation/metadata card for forensic details."""
+    icon_html = _resolve_icon(icon, size=14, color="#3b82f6")
+
+    st.markdown(
+        f'<div class="soc-card">'
+        f'<div style="display:flex;align-items:center;gap:6px;color:#3b82f6;'
+        f'font-size:0.7rem;font-weight:700;margin-bottom:8px;">'
+        f'{icon_html}<span>{title.upper()}</span></div>'
+        f'<p style="font-size:0.9rem;color:#e2e8f0;line-height:1.5;margin:0;">{content}</p>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
 
 def ai_assessment_card(verdict: str, summary: str, confidence: str, model: str):
-    """
-    Specialized card for displaying Ollama Llama 3.2 analysis results.
-    """
-    st.markdown(f"""
-        <div class="soc-card" style="border: 1px solid {THEME_ACCENT}; background: linear-gradient(145deg, rgba(17, 24, 39, 0.9) 0%, rgba(30, 41, 59, 0.8) 100%);">
-            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 15px;">
-                <span style="font-size: 1.5rem;">🧠</span>
-                <div>
-                    <h4 style="margin: 0; color: #f8fafc;">AI Forensic Verdict: <span style="color: {THEME_ACCENT};">{verdict.upper()}</span></h4>
-                    <p style="margin: 0; font-size: 0.7rem; color: #94a3b8;">Generated by {model} | Confidence: {confidence}</p>
-                </div>
-            </div>
-            <p style="font-size: 0.9rem; color: #cbd5e1; line-height: 1.6;">{summary}</p>
-            <hr style="border-color: {THEME_BORDER}; opacity: 0.5;">
-            <p style="font-size: 0.75rem; color: #64748b; font-style: italic;">Note: This assessment is based on correlated Wazuh telemetry and should be verified by a human analyst.</p>
-        </div>
-    """, unsafe_allow_html=True)
+    """Render a card for displaying Ollama analysis results."""
+    copilot_svg = icon_svg("copilot", size=22, color=THEME_ACCENT)
 
-def agent_status_card(name: str, ip: str, os_icon: str, status: str, cpu: int, ram: int):
-    """
-    Renders a health card for a managed endpoint.
-    """
-    status_color = "#22c55e" if status.lower() == "online" else "#ef4444"
-    
-    st.markdown(f"""
-        <div class="soc-card" style="border-top: 3px solid {status_color};">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <h3 style="margin: 0;">{os_icon} {name}</h3>
-                <span class="status-pill" style="background: {status_color}22; color: {status_color}; border: 1px solid {status_color}44;">
-                    ● {status.upper()}
-                </span>
-            </div>
-            <p style="font-size: 0.8rem; color: #94a3b8; margin: 0 0 15px 0;">IPv4 Address: <code>{ip}</code></p>
-            
-            <div style="display: flex; flex-direction: column; gap: 8px;">
-                <div>
-                    <div style="display: flex; justify-content: space-between; font-size: 0.7rem; margin-bottom: 2px;">
-                        <span>CPU UTILIZATION</span>
-                        <span>{cpu}%</span>
-                    </div>
-                    <div style="width: 100%; background: #1e293b; height: 4px; border-radius: 2px;">
-                        <div style="width: {cpu}%; background: {THEME_ACCENT}; height: 100%; border-radius: 2px;"></div>
-                    </div>
-                </div>
-                <div>
-                    <div style="display: flex; justify-content: space-between; font-size: 0.7rem; margin-bottom: 2px;">
-                        <span>MEMORY USAGE</span>
-                        <span>{ram}%</span>
-                    </div>
-                    <div style="width: 100%; background: #1e293b; height: 4px; border-radius: 2px;">
-                        <div style="width: {ram}%; background: #a855f7; height: 100%; border-radius: 2px;"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="soc-card" style="border:1px solid {THEME_ACCENT};'
+        f'background:linear-gradient(145deg,rgba(17,24,39,0.92) 0%,rgba(30,41,59,0.82) 100%);">'
+        f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:15px;">'
+        f'<div style="background:rgba(59,130,246,0.14);padding:8px;border-radius:10px;'
+        f'display:inline-flex;align-items:center;">{copilot_svg}</div>'
+        f'<div>'
+        f'<h4 style="margin:0;color:#f8fafc;">AI Forensic Verdict: '
+        f'<span style="color:{THEME_ACCENT};">{verdict.upper()}</span></h4>'
+        f'<p style="margin:0;font-size:0.7rem;color:#94a3b8;">'
+        f'Generated by {model} | Confidence: {confidence}</p>'
+        f'</div></div>'
+        f'<p style="font-size:0.9rem;color:#cbd5e1;line-height:1.6;">{summary}</p>'
+        f'<hr style="border-color:{THEME_BORDER};opacity:0.5;">'
+        f'<p style="font-size:0.75rem;color:#64748b;font-style:italic;margin:0;">'
+        f'Note: This assessment is based on correlated Wazuh telemetry and '
+        f'should be verified by a human analyst.</p>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def agent_status_card(
+    name: str,
+    ip: str,
+    os_icon: str,
+    status: str,
+    cpu: int,
+    ram: int,
+):
+    """Render a health card for a managed endpoint."""
+    is_online = str(status).lower() in {"online", "active", "connected", "healthy"}
+    status_color = "#22c55e" if is_online else "#ef4444"
+    os_html = _resolve_icon(os_icon, size=18, color="#60a5fa")
+    cpu_clamped = max(0, min(100, int(cpu)))
+    ram_clamped = max(0, min(100, int(ram)))
+
+    st.markdown(
+        f'<div class="soc-card" style="border-top:3px solid {status_color};">'
+        f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">'
+        f'<div style="display:flex;align-items:center;gap:8px;">'
+        f'{os_html}<h3 style="margin:0;">{name}</h3></div>'
+        f'<span class="status-pill" style="background:{status_color}22;color:{status_color};'
+        f'border:1px solid {status_color}44;display:inline-flex;align-items:center;gap:6px;">'
+        f'<span style="width:6px;height:6px;background:{status_color};'
+        f'border-radius:50%;display:inline-block;"></span>{status.upper()}</span>'
+        f'</div>'
+        f'<p style="font-size:0.8rem;color:#94a3b8;margin:0 0 15px 0;">'
+        f'IPv4 Address: <code>{ip}</code></p>'
+        f'<div style="display:flex;flex-direction:column;gap:8px;">'
+        f'<div>'
+        f'<div style="display:flex;justify-content:space-between;font-size:0.7rem;margin-bottom:2px;">'
+        f'<span>CPU UTILIZATION</span><span>{cpu_clamped}%</span></div>'
+        f'<div style="width:100%;background:#1e293b;height:4px;border-radius:2px;">'
+        f'<div style="width:{cpu_clamped}%;background:{THEME_ACCENT};height:100%;border-radius:2px;"></div>'
+        f'</div></div>'
+        f'<div>'
+        f'<div style="display:flex;justify-content:space-between;font-size:0.7rem;margin-bottom:2px;">'
+        f'<span>MEMORY USAGE</span><span>{ram_clamped}%</span></div>'
+        f'<div style="width:100%;background:#1e293b;height:4px;border-radius:2px;">'
+        f'<div style="width:{ram_clamped}%;background:#a855f7;height:100%;border-radius:2px;"></div>'
+        f'</div></div>'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )

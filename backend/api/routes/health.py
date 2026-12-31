@@ -1,10 +1,11 @@
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import paramiko
 import requests
 from fastapi import APIRouter, Depends
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -15,21 +16,20 @@ router = APIRouter()
 logger = logging.getLogger("backend.api.health")
 
 _health_cache = {
-    "timestamp": 0,
+    "timestamp": 0.0,
     "data": None,
 }
 
-CACHE_SECONDS = 10
+CACHE_SECONDS = 30
 SSH_TIMEOUT = 2
 OLLAMA_TIMEOUT = 2
 
 
-def _check_wazuh_and_agents():
+def _check_wazuh_and_agents() -> tuple[str, str, str]:
     """
-    Perform the SSH/Wazuh health check in a separate worker thread.
-    This prevents blocking the FastAPI event loop.
+    Perform the SSH/Wazuh health check in a separate worker thread
+    to avoid blocking the FastAPI event loop.
     """
-
     wazuh_status = "offline"
     windows_agent = "offline"
     ubuntu_agent = "offline"
@@ -47,13 +47,11 @@ def _check_wazuh_and_agents():
             banner_timeout=SSH_TIMEOUT,
             auth_timeout=SSH_TIMEOUT,
         )
-
         wazuh_status = "connected"
 
         stdin, stdout, stderr = ssh.exec_command(
             "sudo -S -p '' /var/ossec/bin/agent_control -l"
         )
-
         stdout.channel.settimeout(SSH_TIMEOUT)
         stderr.channel.settimeout(SSH_TIMEOUT)
 
@@ -63,24 +61,26 @@ def _check_wazuh_and_agents():
         try:
             output = stdout.read().decode(errors="replace")
         except Exception as e:
-            logger.warning(
-                "Wazuh agent command timed out: %s",
-                e,
-            )
+            logger.warning("Wazuh agent command timed out: %s", e)
             output = ""
 
         for line in output.splitlines():
             line_lower = line.lower()
+            if "active" not in line_lower:
+                continue
 
+            # Match both current Wazuh agent names and legacy names
             if (
-                "windows-client" in line_lower
-                and "active" in line_lower
+                "name: windows" in line_lower
+                or "windows-client" in line_lower
+                or "013" in line_lower
             ):
                 windows_agent = "connected"
 
             if (
-                "ubuntu-client" in line_lower
-                and "active" in line_lower
+                "name: soc-server" in line_lower
+                or "ubuntu-client" in line_lower
+                or "000" in line_lower
             ):
                 ubuntu_agent = "connected"
 
@@ -91,10 +91,7 @@ def _check_wazuh_and_agents():
         )
 
     except Exception as e:
-        logger.warning(
-            "Wazuh health check failed: %s",
-            e,
-        )
+        logger.warning("Wazuh health check failed: %s", e)
 
     finally:
         try:
@@ -105,22 +102,28 @@ def _check_wazuh_and_agents():
     return wazuh_status, windows_agent, ubuntu_agent
 
 
+def _check_ollama() -> str:
+    try:
+        response = requests.get(
+            f"{settings.OLLAMA_URL.rstrip('/')}/api/tags",
+            timeout=OLLAMA_TIMEOUT,
+        )
+        return "connected" if response.status_code == 200 else "offline"
+    except Exception as e:
+        logger.warning("Ollama health check failed: %s", e)
+        return "offline"
+
+
 @router.get("/health", tags=["System"])
 async def health_check(db: Session = Depends(get_db)):
-    now = time.time()
+    now = time.monotonic()
 
-    # ---------------------------------------------------------
-    # Cache
-    # ---------------------------------------------------------
     if (
         _health_cache["data"] is not None
-        and now - _health_cache["timestamp"] < CACHE_SECONDS
+        and (now - _health_cache["timestamp"]) < CACHE_SECONDS
     ):
         return _health_cache["data"]
 
-    # ---------------------------------------------------------
-    # Database
-    # ---------------------------------------------------------
     try:
         db.execute(text("SELECT 1"))
         db_status = "connected"
@@ -128,56 +131,25 @@ async def health_check(db: Session = Depends(get_db)):
         logger.warning("Database health check failed: %s", e)
         db_status = "offline"
 
-    # ---------------------------------------------------------
-    # Wazuh / Agents
-    # ---------------------------------------------------------
-    from fastapi.concurrency import run_in_threadpool
+    wazuh_status, windows_agent, ubuntu_agent = await run_in_threadpool(
+        _check_wazuh_and_agents
+    )
+    ollama_status = await run_in_threadpool(_check_ollama)
 
-    (
-        wazuh_status,
-        windows_agent,
-        ubuntu_agent,
-    ) = await run_in_threadpool(_check_wazuh_and_agents)
+    if wazuh_status != "connected":
+        windows_agent = "offline"
+        ubuntu_agent = "offline"
 
-    # ---------------------------------------------------------
-    # Ollama
-    # ---------------------------------------------------------
-    ollama = "offline"
+    overall_status = "online" if db_status == "connected" else "degraded"
 
-    try:
-        response = requests.get(
-            f"{settings.OLLAMA_URL}/api/tags",
-            timeout=OLLAMA_TIMEOUT,
-        )
-
-        if response.status_code == 200:
-            ollama = "connected"
-
-    except Exception as e:
-        logger.warning(
-            "Ollama health check failed: %s",
-            e,
-        )
-
-    # ---------------------------------------------------------
-    # Final response
-    # ---------------------------------------------------------
     health_response = {
-        "status": "online",
+        "status": overall_status,
         "database": db_status,
         "wazuh": wazuh_status,
-        "windows_agent": (
-            windows_agent
-            if wazuh_status == "connected"
-            else "offline"
-        ),
-        "ubuntu_agent": (
-            ubuntu_agent
-            if wazuh_status == "connected"
-            else "offline"
-        ),
-        "ollama": ollama,
-        "timestamp": datetime.now().isoformat(),
+        "windows_agent": windows_agent,
+        "ubuntu_agent": ubuntu_agent,
+        "ollama": ollama_status,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
     _health_cache["timestamp"] = now

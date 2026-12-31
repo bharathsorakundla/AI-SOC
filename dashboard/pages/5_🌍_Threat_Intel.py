@@ -1,241 +1,339 @@
-import streamlit as st
+import ipaddress
+import logging
+
 import pandas as pd
 import plotly.express as px
-from datetime import datetime
-import logging
-import utils
-import time
+import streamlit as st
 
-PAGE_START = time.perf_counter()
-
-# Absolute imports from the dashboard structure
-from config import PAGE_CONFIG, apply_enterprise_theme, SEVERITY_COLORS, ACCENT_BLUE
-from auth import check_auth, render_user_profile
 from api import SOCAPI
-from utils import (
-    render_kpi_card,
-    render_risk_gauge,
-    render_empty_state,
-    loading_skeleton
-)
+from auth import check_auth, render_user_profile
+from config import FAVICON_DATA_URI, apply_enterprise_theme
+from icons import icon_svg, render_sidebar_nav
+from utils import render_empty_state, render_risk_gauge
 
-# Logger Configuration
 logger = logging.getLogger("SOC-ThreatIntel")
 
-# =============================================================================
-# PAGE CONFIGURATION
-# =============================================================================
 st.set_page_config(
     page_title="AI-SOC | Threat Intelligence",
-    page_icon="🌍",
+    page_icon=FAVICON_DATA_URI,
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# Apply Global Design System
 apply_enterprise_theme()
-
-# Security Gatekeeper
 check_auth()
+st.session_state["current_page"] = "intel"
 
-# Sidebar Identity
+render_sidebar_nav("intel")
 render_user_profile()
 
-# Initialize API Client
 api = SOCAPI()
 
-# =============================================================================
-# DATA LOGIC: INTELLIGENCE AGGREGATION
-# =============================================================================
+INTEL_CSS = (
+    "<style>"
+    "section[data-testid='stMain']{"
+    "min-width:0!important;overflow-x:clip!important;}"
+    "section[data-testid='stMain'] .block-container{"
+    "max-width:100%!important;padding:3.2rem 2.0rem 1.35rem 2.0rem!important;}"
+    "section[data-testid='stMain'] h1{"
+    "margin:0!important;font-size:2.1rem!important;font-weight:750!important;"
+    "letter-spacing:-0.02em!important;color:#f8fafc!important;line-height:1.15!important;}"
+    ".intel-kicker{color:#3b82f6;font-size:0.72rem;font-weight:700;letter-spacing:0.12em;"
+    "text-transform:uppercase;padding-top:0.15rem;margin:0 0 0.35rem 0;line-height:1.3;}"
+    ".intel-title-row{display:flex;align-items:center;gap:0.7rem;margin:0 0 0.35rem 0;}"
+    ".intel-subtitle{color:#94a3b8;font-size:0.9rem;margin:0 0 0.9rem 0;line-height:1.45;}"
+    ".intel-subhead{display:flex;align-items:center;gap:0.45rem;font-size:1.0rem;"
+    "font-weight:700;color:#f8fafc;margin-bottom:0.65rem;}"
+    ".intel-label{display:inline-flex;align-items:center;gap:0.35rem;font-size:0.76rem;"
+    "font-weight:600;color:#cbd5e1;margin-bottom:0.25rem;}"
+    ".kpi-card{background:linear-gradient(180deg,rgba(15,23,42,0.96),rgba(10,16,29,0.98));"
+    "border:1px solid #1e293b;border-radius:10px;padding:0.85rem 1.05rem;min-height:82px;"
+    "display:flex;flex-direction:column;justify-content:space-between;}"
+    ".kpi-label{font-size:0.72rem;color:#94a3b8;font-weight:600;}"
+    ".kpi-value{font-size:1.65rem;font-weight:750;color:#f8fafc;line-height:1.1;margin-top:0.2rem;}"
+    "section[data-testid='stMain'] div[data-testid='stVerticalBlockBorderWrapper']{"
+    "background:rgba(11,18,32,0.92)!important;border:1px solid #1e293b!important;"
+    "border-radius:12px!important;padding:0.95rem 1.1rem!important;}"
+    ".status-pill{display:inline-flex;align-items:center;padding:0.24rem 0.65rem;"
+    "border-radius:999px;font-size:0.72rem;font-weight:700;letter-spacing:0.04em;white-space:nowrap;}"
+    ".ioc-meta{color:#cbd5e1;font-size:0.85rem;}"
+    "</style>"
+)
+st.markdown(INTEL_CSS, unsafe_allow_html=True)
 
-@st.cache_data(ttl=60)
+
+def is_valid_ipv4(value: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(str(value).strip())
+        return addr.version == 4
+    except ValueError:
+        return False
+
+
+@st.cache_data(ttl=60, show_spinner=False)
 def load_threat_intel():
-    """
-    Retrieves and flattens IOC enrichment data from the SQLite cache.
-    """
+    """Retrieve and flatten IOC enrichment data from the SQLite cache."""
     try:
         iocs = api.get_iocs()
         if not iocs:
             return pd.DataFrame()
-        
+
         flattened = []
         for item in iocs:
-            # Safely handle nested JSON fields from the backend
+            ip = str(item.get("ip", "")).strip()
+            if not is_valid_ipv4(ip):
+                continue
+
             geo = item.get("geo_data") or {}
             vt = item.get("vt_data") or {}
             abuse = item.get("abuse_data") or {}
-            
-            flattened.append({
-                "ip": item.get("ip", "Unknown"),
-                "risk_level": item.get("risk_level", "Low"),
-                "country": geo.get("country", "Unknown"),
-                "city": geo.get("city", "Unknown"),
-                "asn": geo.get("asn", "Unknown"),
-                "isp": geo.get("isp", "Unknown"),
-                "lat": geo.get("latitude"),
-                "lon": geo.get("longitude"),
-                "vt_malicious": vt.get("malicious", 0),
-                "vt_reputation": vt.get("reputation", 0),
-                "abuse_score": abuse.get("confidence_score", 0),
-                "total_reports": abuse.get("total_reports", 0),
-                "last_updated": item.get("last_updated", "N/A")
-            })
+
+            addr = ipaddress.ip_address(ip)
+            scope = "Private/Loopback" if (addr.is_private or addr.is_loopback) else "Public"
+
+            flattened.append(
+                {
+                    "ip": ip,
+                    "scope": scope,
+                    "risk_level": item.get("risk_level", "Low"),
+                    "country": geo.get("country", "Unknown"),
+                    "city": geo.get("city", "Unknown"),
+                    "asn": geo.get("asn", "Unknown"),
+                    "isp": geo.get("isp", "Unknown"),
+                    "lat": geo.get("latitude"),
+                    "lon": geo.get("longitude"),
+                    "vt_malicious": pd.to_numeric(vt.get("malicious", 0), errors="coerce") or 0,
+                    "vt_reputation": pd.to_numeric(vt.get("reputation", 0), errors="coerce") or 0,
+                    "abuse_score": pd.to_numeric(abuse.get("confidence_score", 0), errors="coerce") or 0,
+                    "total_reports": pd.to_numeric(abuse.get("total_reports", 0), errors="coerce") or 0,
+                    "last_updated": item.get("last_updated", "N/A"),
+                }
+            )
         return pd.DataFrame(flattened)
     except Exception as e:
         logger.error(f"Failed to load CTI data: {e}")
         return pd.DataFrame()
 
-# =============================================================================
-# UI COMPONENTS: INTEL DASHBOARD
-# =============================================================================
 
-def render_intel_metrics(df: pd.DataFrame):
-    """Renders the top KPI row for Intelligence metrics."""
-    st.markdown('<p style="color: #3b82f6; font-weight: 600; margin-bottom: 0;">CYBER THREAT INTELLIGENCE / REPUTATION</p>', unsafe_allow_html=True)
-    st.title("Threat Intelligence Portal")
-    st.markdown("---")
-    
-    if df.empty: return
+def _kpi_card(label: str, value: str):
+    st.markdown(
+        f'<div class="kpi-card"><div class="kpi-label">{label}</div>'
+        f'<div class="kpi-value">{value}</div></div>',
+        unsafe_allow_html=True,
+    )
 
-    m1, m2, m3, m4 = st.columns(4)
+
+def render_intel_header(df: pd.DataFrame):
+    st.markdown(
+        '<div class="intel-kicker">CYBER THREAT INTELLIGENCE / REPUTATION</div>',
+        unsafe_allow_html=True,
+    )
+    title_svg = icon_svg("intel", size=26, color="#60A5FA")
+    st.markdown(
+        f'<div class="intel-title-row">{title_svg}<h1>Threat Intelligence Portal</h1></div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<div class="intel-subtitle">Cached indicator reputation, geographic origin, and enrichment telemetry.</div>',
+        unsafe_allow_html=True,
+    )
+
+    if df.empty:
+        return
+
+    m1, m2, m3, m4 = st.columns(4, gap="medium")
     with m1:
-        st.metric(label="Known Indicators",value=len(df))
+        _kpi_card("Known Indicators", str(len(df)))
     with m2:
-        high_risk = len(df[df['risk_level'] == 'High'])
-        st.metric("High Risk Assets", high_risk)
+        _kpi_card("High Risk Assets", str(int((df["risk_level"] == "High").sum())))
     with m3:
-        regions = df['country'].nunique()
-        st.metric("Global Regions", regions)
+        _kpi_card("Global Regions", str(int(df["country"].nunique())))
     with m4:
-        avg_abuse = f"{int(df['abuse_score'].mean())}%" if not df.empty else "0%"
-        st.metric("Avg Abuse Confidence", avg_abuse)
+        _kpi_card("Avg Abuse Confidence", f"{int(df['abuse_score'].mean())}%")
+
 
 def render_threat_map(df: pd.DataFrame):
-    """Visualizes geographic threat origins."""
-    
-    # Filter for valid coordinate data
-    map_df = df.dropna(subset=['lat', 'lon'])
-    
+    map_df = df.dropna(subset=["lat", "lon"])
+
     if not map_df.empty:
         fig = px.scatter_geo(
-            map_df, lat="lat", lon="lon",
+            map_df,
+            lat="lat",
+            lon="lon",
             color="risk_level",
             hover_name="ip",
             size="abuse_score",
             projection="natural earth",
             color_discrete_map={"High": "#ef4444", "Medium": "#f97316", "Low": "#22c55e"},
-            template="plotly_dark"
+            template="plotly_dark",
         )
         fig.update_layout(
-            height=400, margin=dict(l=0, r=0, t=0, b=0),
-            paper_bgcolor='rgba(0,0,0,0)',
-            geo=dict(bgcolor='rgba(0,0,0,0)', showframe=False, showcoastlines=True, coastlinecolor="#334155")
+            height=380,
+            margin=dict(l=0, r=0, t=0, b=0),
+            paper_bgcolor="rgba(0,0,0,0)",
+            geo=dict(
+                bgcolor="rgba(0,0,0,0)",
+                showframe=False,
+                showcoastlines=True,
+                coastlinecolor="#334155",
+            ),
         )
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
     else:
-        render_empty_state("Geographic telemetry unavailable", "Coordinates will populate after backend GeoIP enrichment.")
-    
+        render_empty_state(
+            "Geographic telemetry unavailable",
+            "Coordinates will populate after backend GeoIP enrichment.",
+        )
 
-# =============================================================================
-# MAIN INTERFACE
-# =============================================================================
 
 def main():
-    # 1. Fetch Intelligence Data
     df = load_threat_intel()
-    
-    # 2. Render Header Metrics
-    render_intel_metrics(df)
+    render_intel_header(df)
 
     if df.empty:
-        render_empty_state("Intelligence cache is empty", "Extract and enrich IOCs from live incidents to populate this portal.")
+        render_empty_state(
+            "Intelligence cache is empty",
+            "Extract and enrich IOCs from live incidents to populate this portal.",
+        )
         return
 
-    # =============================================================================
-    # 3. Visualization Row
-    # =============================================================================
-
-    col_map, col_risk = st.columns([2, 1])
+    st.write("")
+    col_map, col_risk = st.columns([2.1, 1], gap="medium")
 
     with col_map:
-        st.subheader("Global Threat Origin Distribution")
-        render_threat_map(df)
+        with st.container(border=True):
+            map_svg = icon_svg("intel", size=16, color="#60A5FA")
+            st.markdown(
+                f'<div class="intel-subhead">{map_svg}<span>Global Threat Origin Distribution</span></div>',
+                unsafe_allow_html=True,
+            )
+            render_threat_map(df)
 
     with col_risk:
-        st.subheader("Risk Weighting")
+        with st.container(border=True):
+            risk_svg = icon_svg("shield", size=16, color="#60A5FA")
+            st.markdown(
+                f'<div class="intel-subhead">{risk_svg}<span>Risk Weighting</span></div>',
+                unsafe_allow_html=True,
+            )
+            fig_pie = px.pie(
+                df,
+                names="risk_level",
+                color="risk_level",
+                color_discrete_map={"High": "#ef4444", "Medium": "#f97316", "Low": "#22c55e"},
+                hole=0.62,
+                template="plotly_dark",
+            )
+            fig_pie.update_layout(
+                height=340,
+                margin=dict(l=8, r=8, t=8, b=8),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                legend=dict(orientation="h", yanchor="bottom", y=-0.12, xanchor="center", x=0.5),
+            )
+            st.plotly_chart(fig_pie, use_container_width=True, config={"displayModeBar": False})
 
-        fig_pie = px.pie(
-            df,
-            names="risk_level",
-            color="risk_level",
-            color_discrete_map={
-                "High": "#ef4444",
-                "Medium": "#f97316",
-                "Low": "#22c55e"
-         },
-            hole=0.6,
-            template="plotly_dark"
-     )
+    st.write("")
+    with st.container(border=True):
+        exp_svg = icon_svg("search", size=17, color="#60A5FA")
+        st.markdown(
+            f'<div class="intel-subhead">{exp_svg}<span>Indicator Intelligence Explorer</span></div>',
+            unsafe_allow_html=True,
+        )
 
-        fig_pie.update_layout(
-            height=350,
-            margin=dict(l=10, r=10, t=10, b=10),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)"
-     )
+        f1, f2, f3, f4 = st.columns([2.8, 1.6, 1.2, 0.9], gap="small", vertical_alignment="bottom")
+        with f1:
+            query = st.text_input(
+                "Search Indicators",
+                placeholder="Search IP, ASN, or Country...",
+            )
+        with f2:
+            risk_filter = st.multiselect(
+                "Risk Filter",
+                options=["High", "Medium", "Low"],
+                default=["High", "Medium", "Low"],
+            )
+        with f3:
+            scope_filter = st.selectbox("Scope", options=["All", "Public", "Private/Loopback"], index=0)
+        with f4:
+            page_size = st.selectbox("Rows", [15, 25, 50, 100], index=0)
 
-        st.plotly_chart(fig_pie, width="stretch")
+        hide_zero_noise = st.checkbox("Hide zero-hit / zero-report low-risk indicators", value=False)
 
-    # 4. Interactive Indicator Explorer
-    st.write("##")
-    st.subheader("Indicator Intelligence Explorer")
-    
-    # Search and Filter Bar
-    s_col1, s_col2 = st.columns([3, 1])
-    query = s_col1.text_input("🔍 Search Indicators", placeholder="Search IP, ASN, or Country...")
-    risk_filter = s_col2.multiselect("Risk Filter", options=["High", "Medium", "Low"], default=["High", "Medium", "Low"])
+        filtered_df = df[df["risk_level"].isin(risk_filter)]
+        if scope_filter != "All":
+            filtered_df = filtered_df[filtered_df["scope"] == scope_filter]
 
-    # Execution of Filtering
-    filtered_df = df[df['risk_level'].isin(risk_filter)]
-    if query:
-        mask = filtered_df.astype(str).apply(lambda x: x.str.contains(query, case=False)).any(axis=1)
-        filtered_df = filtered_df[mask]
+        if query:
+            mask = (
+                filtered_df.astype(str)
+                .apply(lambda x: x.str.contains(query, case=False, na=False, regex=False))
+                .any(axis=1)
+            )
+            filtered_df = filtered_df[mask]
 
-    # Grid Display
-    if not filtered_df.empty:
-        for _, row in filtered_df.iterrows():
-            with st.container():
-                c1, c2, c3, c4 = st.columns([2, 2, 2, 1.5])
-                c1.markdown(f"**Asset:** `{row['ip']}`")
-                c2.markdown(f"**Geo:** {row['country']} ({row['city']})")
-                c3.markdown(f"**ASN:** {row['asn']}")
-                
-                # Risk Badge
-                r_color = "#ef4444" if row['risk_level'] == "High" else "#f97316" if row['risk_level'] == "Medium" else "#22c55e"
-                c4.markdown(f'<span class="status-pill" style="background:{r_color}22; color:{r_color}; border:1px solid {r_color}44;">{row["risk_level"]} RISK</span>', unsafe_allow_html=True)
-                
-                # Expandable Details
+        if hide_zero_noise:
+            filtered_df = filtered_df[
+                (filtered_df["risk_level"] != "Low")
+                | (filtered_df["abuse_score"] > 0)
+                | (filtered_df["vt_malicious"] > 0)
+                | (filtered_df["total_reports"] > 0)
+            ]
+
+        if filtered_df.empty:
+            st.info("No indicators match the selected criteria.")
+            return
+
+        total_pages = max(1, (len(filtered_df) + page_size - 1) // page_size)
+        p_col1, p_col2, p_col3 = st.columns([2.6, 1.0, 1.4], gap="small", vertical_alignment="center")
+        with p_col1:
+            st.caption(f"Showing {len(filtered_df)} matching indicator(s)")
+        with p_col2:
+            page = st.number_input("Page", min_value=1, max_value=total_pages, value=1, step=1, label_visibility="collapsed")
+        with p_col3:
+            st.caption(f"Page {page} of {total_pages}")
+
+        page_df = filtered_df.iloc[(page - 1) * page_size : page * page_size]
+
+        for idx, (_, row) in enumerate(page_df.iterrows()):
+            with st.container(border=True):
+                c1, c2, c3, c4 = st.columns([2.0, 2.2, 1.8, 1.2], gap="medium", vertical_alignment="center")
+                c1.markdown(f'<span class="ioc-meta"><b>Asset:</b> <code>{row["ip"]}</code></span>', unsafe_allow_html=True)
+                c2.markdown(f'<span class="ioc-meta"><b>Geo:</b> {row["country"]} ({row["city"]})</span>', unsafe_allow_html=True)
+                c3.markdown(f'<span class="ioc-meta"><b>ASN:</b> {row["asn"]}</span>', unsafe_allow_html=True)
+
+                r_color = (
+                    "#ef4444"
+                    if row["risk_level"] == "High"
+                    else "#f97316"
+                    if row["risk_level"] == "Medium"
+                    else "#22c55e"
+                )
+                c4.markdown(
+                    f'<div style="text-align:right;"><span class="status-pill" style="background:{r_color}22; '
+                    f'color:{r_color};border:1px solid {r_color}44;">{row["risk_level"]} RISK</span></div>',
+                    unsafe_allow_html=True,
+                )
+
                 with st.expander("Technical Reputation Breakdown"):
                     e1, e2, e3 = st.columns(3)
                     with e1:
-                        render_risk_gauge(row["abuse_score"],"Abuse Confidence",key=f"abuse_{row['ip']}")    
+                        render_risk_gauge(
+                            row["abuse_score"],
+                            "Abuse Confidence",
+                            key=f"abuse_{row['ip']}_{idx}",
+                        )
                     with e2:
                         st.markdown('<div style="text-align:center; padding-top:20px;">', unsafe_allow_html=True)
-                        st.metric("VirusTotal Hits", f"{row['vt_malicious']} Engines")
+                        st.metric("VirusTotal Hits", f"{int(row['vt_malicious'])} Engines")
                         st.caption(f"Reputation Score: {row['vt_reputation']}")
-                        st.markdown('</div>', unsafe_allow_html=True)
+                        st.markdown("</div>", unsafe_allow_html=True)
                     with e3:
                         st.markdown('<div style="text-align:center; padding-top:20px;">', unsafe_allow_html=True)
-                        st.metric("Reports", row['total_reports'])
+                        st.metric("Reports", int(row["total_reports"]))
                         st.caption(f"Last Sync: {str(row['last_updated'])[:16]}")
-                        st.markdown('</div>', unsafe_allow_html=True)
-                
-                st.markdown('<hr style="margin:0.5rem 0; border-color:#1e293b; opacity:0.4;">', unsafe_allow_html=True)
-    else:
-        st.info("No indicators match the selected criteria.")
+                        st.markdown("</div>", unsafe_allow_html=True)
+
 
 if __name__ == "__main__":
     main()
-    st.caption(
-    f"Page render time: {time.perf_counter() - PAGE_START:.2f} sec"
-    )

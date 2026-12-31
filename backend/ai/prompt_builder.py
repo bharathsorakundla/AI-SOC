@@ -1,8 +1,9 @@
-# backend/ai/prompt_builder.py
 from typing import List
+
 from backend.correlation.incident import Incident
 from backend.enrichment.models import IOCEnrichment
 
+MISSING_EVIDENCE_MSG = "The current logs do not contain that specific detail."
 
 
 class PromptBuilder:
@@ -10,21 +11,29 @@ class PromptBuilder:
 
     @staticmethod
     def build(incident: Incident, enrichments: List[IOCEnrichment]) -> str:
-        timeline_str = "\n".join([
-            f"- {e.timestamp}: {e.description} (Severity: {e.severity})" 
+        timeline_lines = [
+            f"- {e.timestamp}: {e.description} (Severity: {e.severity})"
             for e in incident.timeline
-        ])
-        
-        ioc_context = ""
+        ]
+        timeline_str = (
+            "\n".join(timeline_lines)
+            if timeline_lines
+            else f"- {MISSING_EVIDENCE_MSG}"
+        )
 
+        ioc_lines = []
         for ioc in enrichments:
-            ioc_context += (
+            ioc_lines.append(
                 f"IP: {ioc.ip} | "
                 f"Geo: {ioc.geo.city}, {ioc.geo.country} | "
                 f"VT: {ioc.vt.malicious} detections | "
-                f"AbuseScore: {ioc.abuse.confidence_score}%\n"
-            )    
-        
+                f"AbuseScore: {ioc.abuse.confidence_score}%"
+            )
+        ioc_context = (
+            "\n".join(ioc_lines)
+            if ioc_lines
+            else MISSING_EVIDENCE_MSG
+        )
 
         prompt = f"""
 ### INSTRUCTION
@@ -48,7 +57,7 @@ STRICT RULES
 
 If evidence is unavailable, write EXACTLY:
 
-"The current logs do not contain that specific detail."
+"{MISSING_EVIDENCE_MSG}"
 
 Use ONLY the evidence provided.
 
@@ -83,13 +92,14 @@ If an IOC is private (RFC1918), state that it is an internal address.
 Do not describe external reputation unless provided.
 
 {ioc_context}
+
 IMPORTANT
 
 Every statement must be supported by the incident data above.
 
 If evidence is missing, explicitly state:
 
-"The current logs do not contain that specific detail."
+"{MISSING_EVIDENCE_MSG}"
 
 Never replace missing evidence with assumptions.
 ### TEMPLATE (FOLLOW THIS EXACTLY)

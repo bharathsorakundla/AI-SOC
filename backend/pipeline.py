@@ -1,7 +1,7 @@
 from dataclasses import asdict
 import logging
-
 from typing import Dict, Any, List
+
 from sqlalchemy import select
 
 from backend.normalizer import AlertNormalizer
@@ -22,7 +22,7 @@ from backend.api.crud import (
     get_report_by_incident,
     get_incident_by_sid,
 )
-from backend.api.session import get_db
+from backend.api.session import SessionLocal
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -33,12 +33,24 @@ ai_manager = AIManager()
 enrichment_manager = EnrichmentManager()
 report_manager = ReportManager()
 
-def get_alert_by_wazuh_id(
-    db,
-    wazuh_id: str
-) -> Alert | None:
+AI_MIN_SEVERITY = 6  # Runs Ollama on severity 6+ (e.g., 92029 PowerShell, 533 netstat, 12 AppCompat)
+NOISY_RULE_IDS = {"5501", "5502", "5715"}  # Routine PAM / single SSH success
+
+
+def should_run_ai(incident) -> bool:
+    if incident.severity >= AI_MIN_SEVERITY:
+        return True
+    signal_alerts = [
+        a for a in incident.alerts
+        if str(a.rule.id) not in NOISY_RULE_IDS
+    ]
+    return len(signal_alerts) >= 3
+
+
+def get_alert_by_wazuh_id(db, wazuh_id: str) -> Alert | None:
     result = db.execute(select(Alert).where(Alert.wazuh_id == wazuh_id))
     return result.scalars().first()
+
 
 def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not raw_alerts:
@@ -47,34 +59,28 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     logger.info(
         "Starting pipeline processing for %d alert(s).",
-        len(raw_alerts)
+        len(raw_alerts),
     )
 
-
-    db_generator = get_db()
-    db = next(db_generator)
+    db = SessionLocal()
     results = []
 
     try:
         logger.info("Stage: Normalization")
-
         normalized_alerts = [
             normalizer.normalize(alert)
             for alert in raw_alerts
         ]
-
         logger.info("Normalization completed")
 
         logger.info("Stage: Correlation")
-
         incidents = correlation_engine.group_alerts(normalized_alerts)
-
         logger.info("Correlation completed")
-    
+
         for incident in incidents:
             logger.info("Stage: Incident Lookup")
             db_incident = get_incident_by_sid(db, incident.incident_id)
-        
+
             if not db_incident:
                 db_incident = create_incident(
                     db=db,
@@ -85,13 +91,12 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                     end_time=incident.end_time,
                 )
                 logger.info("Incident persisted")
-
             else:
                 logger.info(
                     "Incident %s already exists.",
                     incident.incident_id,
                 )
-        
+
             logger.info("Stage: Alert Insert")
             for alert in incident.alerts:
                 existing_alert = get_alert_by_wazuh_id(db, alert.alert_id)
@@ -105,26 +110,24 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                         incident_id=db_incident.id,
                         agent_name=incident.agent_name,
                         timestamp=alert.event.timestamp,
-
                         mitre_ids=alert.mitre.ids,
                         mitre_tactics=alert.mitre.tactic,
                         mitre_techniques=alert.mitre.technique,
-
                         ioc_ips=alert.iocs.ips,
-                        raw_event=alert.raw_event,   
+                        raw_event=alert.raw_event,
                     )
             logger.info("Alerts persisted")
-            
+
             logger.info("Stage: IOC Enrichment")
             enrichments = []
-            if hasattr(incident, 'ioc_summary') and hasattr(incident.ioc_summary, 'ips'):
+            if hasattr(incident, "ioc_summary") and hasattr(incident.ioc_summary, "ips"):
                 unique_ips = set(incident.ioc_summary.ips)
 
                 for ip in unique_ips:
                     try:
                         enrichment = enrichment_manager.enrich_ip(ip)
                         enrichments.append(enrichment)
-                    
+
                         upsert_ioc_enrichment(
                             db=db,
                             ip=ip,
@@ -139,61 +142,67 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "IOC enrichment completed. %d IOC(s) enriched.",
                 len(enrichments),
             )
-        
+
             logger.info("Stage: AI Analysis")
             analysis = None
             raw_response = ""
             prompt = ""
-            try:
-                analysis, raw_response, prompt = ai_manager.analyze_incident(
-                    incident,
-                    enrichments,
+
+            if not should_run_ai(incident):
+                logger.info(
+                    "Skipping AI analysis for low-signal incident %s (severity=%s, alerts=%d).",
+                    incident.incident_id,
+                    incident.severity,
+                    len(incident.alerts),
                 )
-
-                if analysis is not None:
-                    create_analysis_history(
-                        db=db,
-                        incident_id=db_incident.id,
-                        model_name=ai_manager.client.model,
-                        raw_prompt=prompt,
-                        ai_response=raw_response,
-                        threat_level=analysis.threat_level,
-                        confidence_score=str(analysis.confidence_score),
+            else:
+                try:
+                    analysis, raw_response, prompt = ai_manager.analyze_incident(
+                        incident,
+                        enrichments,
                     )
 
-                    logger.info("AI analysis completed successfully.")
+                    if analysis is not None:
+                        create_analysis_history(
+                            db=db,
+                            incident_id=db_incident.id,
+                            model_name=ai_manager.client.model,
+                            raw_prompt=prompt,
+                            ai_response=raw_response,
+                            threat_level=analysis.threat_level,
+                            confidence_score=str(analysis.confidence_score),
+                        )
+                        logger.info("AI analysis completed successfully.")
+                    else:
+                        logger.warning(
+                            "AI returned no analysis for incident %s",
+                            incident.incident_id,
+                        )
+                except Exception:
+                    logger.exception("AI analysis failed")
+                    analysis = None
+                    raw_response = ""
+                    prompt = ""
 
-                else:
-                    logger.warning(
-                        "AI returned no analysis for incident %s",
-                        incident.incident_id,
-                    )
-
-                
-            except Exception:
-                logger.exception("AI analysis failed")
-                analysis = None
-                raw_response = ""
-                prompt = ""
             logger.info("Stage: Report Generation")
             report_paths = {}
             if analysis is not None:
                 try:
                     report_number = f"RPT-{incident.incident_id}"
-                
+
                     context = ReportContext(
                         report_number=report_number,
                         incident=incident,
                         analysis=analysis,
-                        enrichments=enrichments
+                        enrichments=enrichments,
                     )
-                
+
                     paths = report_manager.generate_all(context)
                     md_path = paths["md_path"]
                     pdf_path = paths["pdf_path"]
                     json_path = paths["json_path"]
                     report_paths = paths
-                
+
                     existing_report = get_report_by_incident(db, db_incident.id)
                     if existing_report:
                         update_report(
@@ -201,7 +210,7 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                             report=existing_report,
                             md_path=md_path,
                             pdf_path=pdf_path,
-                            json_path=json_path
+                            json_path=json_path,
                         )
                     else:
                         create_report(
@@ -210,7 +219,7 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                             report_number=report_number,
                             md_path=md_path,
                             pdf_path=pdf_path,
-                            json_path=json_path
+                            json_path=json_path,
                         )
                     logger.info(
                         "Reports generated for incident %s",
@@ -219,8 +228,11 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 except Exception:
                     logger.exception("Report generation failed")
             else:
-                logger.warning("Skipping report generation because AI analysis failed.")
-            
+                logger.info(
+                    "Skipping report generation for incident %s (no AI analysis).",
+                    incident.incident_id,
+                )
+
             results.append({
                 "incident_id": incident.incident_id,
                 "agent_name": incident.agent_name,
@@ -233,20 +245,15 @@ def process_alerts(raw_alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 ),
                 "report_paths": report_paths,
             })
-        
+
         db.commit()
-        logger.info(
-            "Database transaction committed successfully."
-        )
+        logger.info("Database transaction committed successfully.")
         return results
-    
+
     except Exception:
-        logger.exception(
-            "Pipeline processing failed. Rolling back transaction."
-        )
+        logger.exception("Pipeline processing failed. Rolling back transaction.")
         db.rollback()
         raise
-    
+
     finally:
         db.close()
-

@@ -1,7 +1,8 @@
 ﻿# backend/enrichment/manager.py
-import os
+import ipaddress
 import logging
-from typing import List
+import os
+
 from dotenv import load_dotenv
 
 from .models import IOCEnrichment
@@ -13,8 +14,10 @@ from .abuseipdb import AbuseIPDBProvider
 load_dotenv()
 logger = logging.getLogger(__name__)
 
+
 class EnrichmentManager:
     """Coordinates multiple intelligence providers to enrich IOCs."""
+
     def __init__(self):
         self.cache = EnrichmentCache()
         self.geoip = GeoIPProvider()
@@ -36,9 +39,24 @@ class EnrichmentManager:
             logger.info(f"Returning cached enrichment for {ip}")
             return cached
 
+        try:
+            addr = ipaddress.ip_address(ip)
+            if (
+                addr.is_private
+                or addr.is_loopback
+                or addr.is_unspecified
+                or addr.is_reserved
+            ):
+                enrichment = IOCEnrichment(ip=ip, risk_level="Low")
+                self.cache.set(ip, enrichment)
+                return enrichment
+        except ValueError:
+            enrichment = IOCEnrichment(ip=ip, risk_level="Low")
+            self.cache.set(ip, enrichment)
+            return enrichment
+
         logger.info(f"Enriching IP: {ip}")
-        
-        # Concurrent fetching simulation (sequential for stability in backend.3)
+
         geo_res = self.geoip.get_data(ip)
         vt_res = self.vt.get_data(ip)
         abuse_res = self.abuse.get_data(ip)
@@ -50,9 +68,8 @@ class EnrichmentManager:
             geo=geo_res,
             vt=vt_res,
             abuse=abuse_res,
-            risk_level=risk
+            risk_level=risk,
         )
 
         self.cache.set(ip, enrichment)
         return enrichment
-

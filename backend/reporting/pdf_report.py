@@ -1,30 +1,54 @@
 ﻿# backend/reporting/pdf_report.py
 
-from fpdf import FPDF
 from datetime import datetime
+import re
+from fpdf import FPDF
 
 from backend.reporting.models import ReportContext
+
+
+def _sanitize_latin1(text: str) -> str:
+    """Replace common Unicode punctuation with ASCII equivalents for core Helvetica."""
+    replacements = {
+        "\u2014": "-",   # em dash
+        "\u2013": "-",   # en dash
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2022": "-",   # bullet
+        "\u2026": "...",
+        "\u00a0": " ",
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    # Collapse long unbroken tokens so fpdf2 can wrap cleanly
+    text = re.sub(r"(\S{45})(?=\S)", r"\1 ", text)
+    return text.encode("latin-1", errors="replace").decode("latin-1")
 
 
 class SOCPDF(FPDF):
     def header(self):
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(100, 100, 100)
+        self.set_x(self.l_margin)
         self.cell(
-            0,
+            self.epw,
             10,
             "AI-SOC ENTERPRISE INCIDENT REPORT - INTERNAL ONLY",
             0,
             1,
             "R",
         )
-        self.ln(5)
+        self.ln(4)
 
     def footer(self):
         self.set_y(-15)
+        self.set_x(self.l_margin)
         self.set_font("Helvetica", "I", 8)
+        self.set_text_color(100, 100, 100)
         self.cell(
-            0,
+            self.epw,
             10,
             (
                 f"Page {self.page_no()} | Generated: "
@@ -37,480 +61,258 @@ class SOCPDF(FPDF):
 
 
 class PDFReportGenerator:
-    """Generates a machine-readable PDF incident report."""
+    """Generates a PDF incident report using fpdf2 with safe layout bounds."""
 
     @staticmethod
     def generate(context: ReportContext, file_path: str):
-
         pdf = SOCPDF()
+        pdf.set_margins(left=15, top=15, right=15)
         pdf.set_auto_page_break(auto=True, margin=20)
         pdf.add_page()
 
-        # ---------------------------------------------------------
-        # Helpers
-        # ---------------------------------------------------------
-
-        def safe_text(value, fallback):
+        def safe_text(value, fallback: str) -> str:
             if value is None:
-                return fallback
-
+                return _sanitize_latin1(fallback)
             text = str(value).strip()
-
             if not text:
-                return fallback
+                return _sanitize_latin1(fallback)
+            return _sanitize_latin1(text)
 
-            return text
-
-        def add_section(title, body):
-            pdf.set_font("Helvetica", "B", 14)
+        def section_header(title: str):
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "B", 13)
             pdf.set_fill_color(240, 240, 240)
-            pdf.cell(
-                0,
-                10,
-                title,
-                0,
-                1,
-                "L",
-                fill=True,
-            )
-
+            pdf.set_text_color(20, 20, 20)
+            pdf.cell(pdf.epw, 9, safe_text(title, "Section"), 0, 1, "L", fill=True)
             pdf.ln(2)
 
+        def add_section(title: str, body):
+            section_header(title)
+            pdf.set_x(pdf.l_margin)
             pdf.set_font("Helvetica", "", 10)
-
+            pdf.set_text_color(30, 30, 30)
             pdf.multi_cell(
-                0,
-                7,
+                pdf.epw,
+                6.5,
                 safe_text(
                     body,
                     "The current logs do not contain that specific detail.",
                 ),
             )
-
-            pdf.ln(5)
-
-        # ---------------------------------------------------------
-        # Prepare values
-        # ---------------------------------------------------------
+            pdf.ln(4)
 
         incident = context.incident
         analysis = context.analysis
 
-        report_number = safe_text(
-            context.report_number,
-            incident.incident_id,
-        )
-
-        threat_level = safe_text(
-            analysis.threat_level,
-            "Unknown",
-        ).upper()
-
-        confidence = safe_text(
-            analysis.confidence_score,
-            "N/A",
-        )
-
+        report_number = safe_text(context.report_number, incident.incident_id)
+        threat_level = safe_text(analysis.threat_level, "Unknown").upper()
+        confidence = safe_text(analysis.confidence_score, "N/A")
         mitre_ids = incident.mitre_ids or []
-
         containment_steps = analysis.containment_steps or []
         remediation_steps = analysis.remediation_steps or []
 
-        # ---------------------------------------------------------
-        # Title
-        # ---------------------------------------------------------
-
-        pdf.set_font("Helvetica", "B", 22)
-        pdf.cell(
-            0,
-            15,
-            "SOC Incident Report",
-            0,
-            1,
-            "L",
-        )
+        # Title block
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 20)
+        pdf.set_text_color(15, 23, 42)
+        pdf.cell(pdf.epw, 13, "SOC Incident Report", 0, 1, "L")
 
         pdf.set_font("Helvetica", "", 10)
-        pdf.cell(
-            0,
-            7,
+        pdf.set_text_color(51, 65, 85)
+        for line in (
             f"Report Number: {report_number}",
-            0,
-            1,
-            "L",
-        )
-
-        pdf.cell(
-            0,
-            7,
-            f"Incident ID: {incident.incident_id}",
-            0,
-            1,
-            "L",
-        )
-
-        pdf.cell(
-            0,
-            7,
+            f"Incident ID: {safe_text(incident.incident_id, 'N/A')}",
             f"Agent: {safe_text(incident.agent_name, 'Unknown')}",
-            0,
-            1,
-            "L",
-        )
+        ):
+            pdf.set_x(pdf.l_margin)
+            pdf.cell(pdf.epw, 6.5, line, 0, 1, "L")
 
-        pdf.ln(5)
-
-        # ---------------------------------------------------------
-        # Threat information
-        # ---------------------------------------------------------
-
-        pdf.set_font("Helvetica", "B", 12)
-
+        pdf.ln(3)
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(15, 23, 42)
         pdf.cell(
-            0,
-            10,
-            (
-                f"THREAT LEVEL: {threat_level} | "
-                f"CONFIDENCE: {confidence}"
-            ),
+            pdf.epw,
+            9,
+            f"THREAT LEVEL: {threat_level} | CONFIDENCE: {confidence}",
             0,
             1,
             "L",
         )
+        pdf.ln(4)
 
-        pdf.ln(5)
+        # 1 & 2. Summaries
+        add_section("1. Executive Summary", analysis.executive_summary)
+        add_section("2. Technical Summary", analysis.technical_summary)
 
-        # ---------------------------------------------------------
-        # 1. Executive Summary
-        # ---------------------------------------------------------
-
-        add_section(
-            "1. Executive Summary",
-            analysis.executive_summary,
-        )
-
-        # ---------------------------------------------------------
-        # 2. Technical Summary
-        # ---------------------------------------------------------
-
-        add_section(
-            "2. Technical Summary",
-            analysis.technical_summary,
-        )
-
-        # ---------------------------------------------------------
         # 3. Incident Timeline
-        # ---------------------------------------------------------
+        section_header("3. Incident Timeline")
+        usable_w = pdf.epw
+        ts_w = 36.0
+        sev_w = 20.0
+        desc_w = max(40.0, usable_w - ts_w - sev_w)
 
-        pdf.set_font("Helvetica", "B", 14)
-        pdf.set_fill_color(240, 240, 240)
-        pdf.cell(
-            0,
-            10,
-            "3. Incident Timeline",
-            0,
-            1,
-            "L",
-            fill=True,
-        )
-
-        pdf.ln(2)
-
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "B", 9)
-
-        # Use smaller columns so descriptions have more room.
-        pdf.cell(40, 9, "Timestamp", 1)
-        pdf.cell(120, 9, "Description", 1)
-        pdf.cell(20, 9, "Severity", 1, 1)
+        pdf.set_fill_color(226, 232, 240)
+        pdf.cell(ts_w, 8, "Timestamp", 1, 0, "L", fill=True)
+        pdf.cell(desc_w, 8, "Description", 1, 0, "L", fill=True)
+        pdf.cell(sev_w, 8, "Severity", 1, 1, "C", fill=True)
 
         pdf.set_font("Helvetica", "", 8)
-
         timeline = incident.timeline or []
 
         if timeline:
-
             for event in timeline:
+                ts = safe_text(str(event.timestamp)[:19], "N/A")
+                desc = safe_text(event.description, "No description available.")
+                sev = safe_text(event.severity, "N/A")
 
-                timestamp = str(event.timestamp)[:19]
-                description = safe_text(
-                    event.description,
-                    "No description available.",
-                )
-                severity = str(event.severity)
+                # Compute wrapped line count safely
+                lines = pdf.multi_cell(desc_w, 5.5, desc, split_only=True)
+                row_h = max(7.0, len(lines) * 5.5 + 1.5)
 
-                # Use multi_cell for description so the complete
-                # event can wrap instead of being silently truncated.
-                x = pdf.get_x()
-                y = pdf.get_y()
+                if pdf.get_y() + row_h > pdf.page_break_trigger:
+                    pdf.add_page()
+                    pdf.set_font("Helvetica", "", 8)
 
-                pdf.cell(40, 8, timestamp, 1)
+                x0 = pdf.l_margin
+                y0 = pdf.get_y()
 
-                pdf.multi_cell(
-                    120,
-                    8,
-                    description,
-                    1,
-                    "L",
-                )
+                pdf.set_xy(x0, y0)
+                pdf.cell(ts_w, row_h, ts, 1, 0, "L")
 
-                new_y = pdf.get_y()
+                pdf.set_xy(x0 + ts_w, y0)
+                pdf.multi_cell(desc_w, 5.5, desc, border=1, align="L")
 
-                pdf.set_xy(x + 160, y)
+                pdf.set_xy(x0 + ts_w + desc_w, y0)
+                pdf.cell(sev_w, row_h, sev, 1, 0, "C")
 
-                pdf.cell(
-                    20,
-                    max(8, new_y - y),
-                    severity,
-                    1,
-                    1,
-                    "C",
-                )
-
-                pdf.set_y(new_y)
-
+                pdf.set_xy(x0, y0 + row_h)
         else:
-
+            pdf.set_x(pdf.l_margin)
             pdf.cell(
-                180,
+                usable_w,
                 8,
                 "No timeline events available in the current incident data.",
                 1,
                 1,
+                "L",
             )
 
-        pdf.ln(8)
+        pdf.ln(6)
 
-        # ---------------------------------------------------------
         # 4. MITRE ATT&CK Context
-        # ---------------------------------------------------------
-
-        pdf.set_font("Helvetica", "B", 14)
-        pdf.set_fill_color(240, 240, 240)
-        pdf.cell(
-            0,
-            10,
-            "4. MITRE ATT&CK Context",
-            0,
-            1,
-            "L",
-            fill=True,
-        )
-
-        pdf.ln(2)
-
+        section_header("4. MITRE ATT&CK Context")
         pdf.set_font("Helvetica", "", 10)
-
-        if mitre_ids:
-            mitre_text = f"IDs: {', '.join(mitre_ids)}"
-        else:
-            mitre_text = "IDs: No MITRE ATT&CK techniques mapped."
-
-        pdf.multi_cell(
-            0,
-            7,
-            mitre_text,
+        mitre_line = (
+            f"IDs: {', '.join(safe_text(m, '') for m in mitre_ids)}"
+            if mitre_ids
+            else "IDs: No MITRE ATT&CK techniques mapped."
         )
-
-        pdf.ln(2)
-
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(pdf.epw, 6.5, mitre_line)
+        pdf.ln(1.5)
+        pdf.set_x(pdf.l_margin)
         pdf.multi_cell(
-            0,
-            7,
-            (
-                "Explanation: "
-                + safe_text(
-                    analysis.mitre_explanation,
-                    "The current logs do not contain that specific detail.",
-                )
+            pdf.epw,
+            6.5,
+            "Explanation: "
+            + safe_text(
+                analysis.mitre_explanation,
+                "The current logs do not contain that specific detail.",
             ),
         )
+        pdf.ln(4)
 
-        pdf.ln(5)
-
-        # ---------------------------------------------------------
         # 5. IOC Enrichment
-        # ---------------------------------------------------------
-
-        pdf.set_font("Helvetica", "B", 14)
-        pdf.set_fill_color(240, 240, 240)
-        pdf.cell(
-            0,
-            10,
-            "5. IOC Enrichment",
-            0,
-            1,
-            "L",
-            fill=True,
-        )
-
-        pdf.ln(2)
-
-        pdf.set_font("Helvetica", "", 9)
-
+        section_header("5. IOC Enrichment")
         enrichments = context.enrichments or []
-
         if enrichments:
-
             for ioc in enrichments:
-
                 geo = ioc.geo
                 vt = ioc.vt
                 abuse = ioc.abuse
 
+                pdf.set_x(pdf.l_margin)
                 pdf.set_font("Helvetica", "B", 10)
-
                 pdf.cell(
-                    0,
-                    7,
-                    f"{ioc.ip} ({ioc.risk_level})",
+                    pdf.epw,
+                    6.5,
+                    safe_text(f"{ioc.ip} ({ioc.risk_level})", "IOC"),
                     0,
                     1,
+                    "L",
                 )
 
                 pdf.set_font("Helvetica", "", 9)
-
-                pdf.multi_cell(
-                    0,
-                    6,
+                for info_line in (
+                    f"Geo: {geo.city}, {geo.country} (ISP: {geo.isp})",
                     (
-                        f"Geo: {geo.city}, {geo.country} "
-                        f"(ISP: {geo.isp})"
+                        f"VirusTotal: Malicious: {vt.malicious} | "
+                        f"Suspicious: {vt.suspicious} | Harmless: {vt.harmless} | "
+                        f"Undetected: {vt.undetected} | Reputation: {vt.reputation}"
                     ),
-                )
-
-                pdf.multi_cell(
-                    0,
-                    6,
                     (
-                        "VirusTotal: "
-                        f"Malicious: {vt.malicious} | "
-                        f"Suspicious: {vt.suspicious} | "
-                        f"Harmless: {vt.harmless} | "
-                        f"Undetected: {vt.undetected} | "
-                        f"Reputation: {vt.reputation}"
-                    ),
-                )
-
-                pdf.multi_cell(
-                    0,
-                    6,
-                    (
-                        "AbuseIPDB: "
-                        f"Score: {abuse.confidence_score} | "
+                        f"AbuseIPDB: Score: {abuse.confidence_score} | "
                         f"Reports: {abuse.total_reports}"
                     ),
-                )
-
-                pdf.ln(3)
-
+                ):
+                    pdf.set_x(pdf.l_margin)
+                    pdf.multi_cell(pdf.epw, 5.5, safe_text(info_line, "N/A"))
+                pdf.ln(2.5)
         else:
-
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font("Helvetica", "", 9)
             pdf.multi_cell(
-                0,
-                7,
+                pdf.epw,
+                6.5,
                 "No network or file-based IOCs were correlated with this incident.",
             )
-
         pdf.ln(3)
 
-        # ---------------------------------------------------------
         # 6. Root Cause
-        # ---------------------------------------------------------
+        add_section("6. Root Cause", analysis.root_cause)
 
-        add_section(
-            "6. Root Cause",
-            analysis.root_cause,
-        )
-
-        # ---------------------------------------------------------
         # 7. Response Actions
-        # ---------------------------------------------------------
-
-        pdf.set_font("Helvetica", "B", 14)
-        pdf.set_fill_color(240, 240, 240)
-        pdf.cell(
-            0,
-            10,
-            "7. Response Actions",
-            0,
-            1,
-            "L",
-            fill=True,
-        )
-
-        pdf.ln(2)
-
+        section_header("7. Response Actions")
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "B", 10)
-        pdf.cell(
-            0,
-            7,
-            "Containment:",
-            0,
-            1,
-        )
+        pdf.cell(pdf.epw, 6.5, "Containment:", 0, 1, "L")
 
         pdf.set_font("Helvetica", "", 9)
-
         if containment_steps:
-
             for step in containment_steps:
-                pdf.multi_cell(
-                    0,
-                    6,
-                    f"- {step}",
-                )
-
+                pdf.set_x(pdf.l_margin)
+                pdf.multi_cell(pdf.epw, 5.5, f"- {safe_text(step, 'N/A')}")
         else:
-
+            pdf.set_x(pdf.l_margin)
             pdf.multi_cell(
-                0,
-                6,
+                pdf.epw,
+                5.5,
                 "- No containment action was specified by the AI analysis.",
             )
 
         pdf.ln(2)
-
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "B", 10)
-        pdf.cell(
-            0,
-            7,
-            "Remediation:",
-            0,
-            1,
-        )
+        pdf.cell(pdf.epw, 6.5, "Remediation:", 0, 1, "L")
 
         pdf.set_font("Helvetica", "", 9)
-
         if remediation_steps:
-
             for step in remediation_steps:
-                pdf.multi_cell(
-                    0,
-                    6,
-                    f"- {step}",
-                )
-
+                pdf.set_x(pdf.l_margin)
+                pdf.multi_cell(pdf.epw, 5.5, f"- {safe_text(step, 'N/A')}")
         else:
-
+            pdf.set_x(pdf.l_margin)
             pdf.multi_cell(
-                0,
-                6,
+                pdf.epw,
+                5.5,
                 "- No remediation action was specified by the AI analysis.",
             )
+        pdf.ln(4)
 
-        pdf.ln(5)
-
-        # ---------------------------------------------------------
         # 8. SOC Notes
-        # ---------------------------------------------------------
-
-        add_section(
-            "8. SOC Notes",
-            analysis.soc_notes,
-        )
-
-        # ---------------------------------------------------------
-        # Generate PDF
-        # ---------------------------------------------------------
+        add_section("8. SOC Notes", analysis.soc_notes)
 
         pdf.output(file_path)
