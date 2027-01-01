@@ -9,18 +9,45 @@ AI-SOC is a lightweight, local automation framework designed to bridge the gap b
 - **Professional Reporting**: Generates clean Markdown reports and JSON data logs.
 - **Local & Private**: No data leaves your infrastructure; uses local Ollama instances.
 
+## Requirements
+- **Python**: 3.11+
+- **Wazuh**: 4.x (Manager access via SSH)
+- **Ollama**: Local instance with `llama3.2:3b` (or preferred model)
+- **OS**: Tested on Ubuntu 24.04 LTS (Wazuh) and Windows 11 (App Host)
 
-git clone https://github.com/bharathsorakundla/AI-SOC.git
+## Installation & Quick Start
+For full setup details (Wazuh Manager, Ollama models, and environment variables), see [INSTALLATION.md](INSTALLATION.md).
+
+1. Clone and install dependencies:
+```bash
+git clone [https://github.com/bharathsorakundla/AI-SOC.git](https://github.com/bharathsorakundla/AI-SOC.git)
 cd AI-SOC
 pip install -r requirements.txt
 pip install -r dashboard/requirements.txt
+```
+
 2. Pull the local model and start Ollama:
+```bash
 ollama run llama3.2:3b
+```
+
 3. Start the FastAPI backend:
+```bash
 uvicorn backend.api.main:app --reload --port 8000
+```
+
 4. Start the Streamlit dashboard (in a second terminal):
+```bash
 streamlit run dashboard/Home.py
+```
+
+5. Local authentication:
+Configure your local admin credentials via environment variables (or see `dashboard/auth.py`). Never commit real passwords or `.env` files.
+
 ## Screenshots
+
+<details>
+<summary>View all 11 dashboard & Wazuh screenshots (click to expand)</summary>
 
 ### Home — Mission Briefing
 ![Home — Mission Briefing](screenshots/01-home-mission-briefing.png)
@@ -54,3 +81,5 @@ streamlit run dashboard/Home.py
 
 ### Native Wazuh Endpoints
 ![Native Wazuh Endpoints](screenshots/11-wazuh-endpoints.png)
+
+</details>
