@@ -20,7 +20,7 @@ For full setup details (Wazuh Manager, Ollama models, and environment variables)
 
 1. Clone and install dependencies:
 ```bash
-git clone [https://github.com/bharathsorakundla/AI-SOC.git](https://github.com/bharathsorakundla/AI-SOC.git)
+git clone git clone https://github.com/bharathsorakundla/AI-SOC.git
 cd AI-SOC
 pip install -r requirements.txt
 pip install -r dashboard/requirements.txt
